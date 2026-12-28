@@ -1,0 +1,59 @@
+# 3-Skill 协同接力棒契约（outline ↔ flow ↔ format）
+
+为保证 `tech-bid-outline`（列框架）、`tech-bid-flow`（总控）、`tech-bid-format`（调格式）各自精简独立又能无缝衔接，三方共同遵守以下文件夹、文件名与文件格式契约。
+
+---
+
+## 一、标准项目工作目录结构
+
+```text
+<项目工作目录>/
+├── README.md                    # [总控] 项目唯一进度与红线总控（遵循 GEMINI.md 规范）
+├── 01_inputs/                   # [人] 招标文件、工程量清单、图纸/地勘、答疑补遗
+├── 02_extracted/                # [outline → flow] 定向抽取与唯一事实口径
+│   ├── 招标关键信息摘录.md
+│   └── 项目数据卡.md            # ★ 全流程唯一事实口径（含第八节个性格式覆盖规则）
+├── 03_outline/                  # [outline → flow] 锁定版框架与自查报告
+│   ├── 技术标框架大纲.md        # 纯净标题树（无手打序号）+ > 引用说明块
+│   ├── 技术标框架大纲.docx      # 套用模板原生样式的框架 Word 版
+│   └── 框架自查报告.md
+├── 04_plans/                    # [人 → flow] 人工做好的进度计划（图/表）与施工总平面布置图
+├── 05_chapters/                 # [flow → format] 分章定稿 Markdown（按两位数前缀排序）
+│   ├── 01_<第一章名>.md
+│   ├── 02_<第二章名>.md
+│   └── ...
+├── 05_commitments/              # [commitment → format] 独立承诺文件 Markdown（明/暗标与正文隔离）
+│   ├── 01_<承诺一>.md
+│   └── 02_<承诺二>.md
+├── 06_review/                   # [flow / format] PDCA 审查与排版校验产物
+│   ├── PDCA机审报告.md
+│   ├── PDCA审改清单_v1.md
+│   └── 排版校验报告.md
+└── 07_output/                   # [format] 最终可交付 Word (.docx)
+    └── <项目名>-技术标.docx
+```
+
+---
+
+## 二、阶段间接力契约
+
+### 1. `tech-bid-outline` → `tech-bid-flow`
+- **交付条件**：通过【闸门一：人工确认框架】，且 `README.md` 已同步。
+- **下游必读文件**：`02_extracted/项目数据卡.md`、`03_outline/技术标框架大纲.md`。
+
+### 2. `tech-bid-flow` → `tech-bid-format`
+- **输入格式约定（`05_chapters/*.md`）**：
+  1. 文件名以两位数字开头（`01_`、`02_`……），按字典序即全书章节顺序；
+  2. 所有 `#` / `##` / `###` / `####` 标题行保持**纯文本、零手打序号**，由 `tech-bid-format` 根据模板或《项目数据卡.md》第八节规则统一套用样式与自动编号；
+  3. 仅在章首一级标题前或附表前插入显式分页标记（例如独立一行 `<!-- pagebreak -->`），其余位置不插分页符，严禁连续空行；
+  4. 图表/附表插入位采用显式标记（如 `<!-- table: 附表一 -->` 或标准 Markdown 表格 / `![图题](相对路径)`），交由 `tech-bid-format` 按模板表格样式居中渲染。
+- **排版配置源**：优先读取《项目数据卡.md》第一、七、八节（明标/暗标规则、字体行距、编号体系、页边距、禁加粗/零空格/零空行等），未覆盖项沿用默认模板样式（`tech-bid-outline/resources/default-template.docx` 或用户指定的项目 `.docx` 模板）。
+- **标准调用入口（`../tech-bid-format/SKILL.md`）**：
+  1. 层级预处理：`python scripts/normalize_hierarchy.py "<项目目录>/05_chapters"`
+  2. Word 合成：`python scripts/build_bid_docx.py --chapters-dir "<项目目录>/05_chapters" --mode <template|dark-bid> [--preset strict-dark] -o "<项目目录>/07_output/<项目名>-技术标.docx"`
+  3. 排版审计：`python scripts/audit_bid_docx.py "<项目目录>/07_output/<项目名>-技术标.docx" [--dark-bid --expect-spaces-zero] [--word-com] -o "<项目目录>/06_review/排版校验报告.md"`
+- **下游交付物**：`07_output/<项目名>-技术标.docx` 及 `06_review/排版校验报告.md`（核查多余空行、分页合规、暗标禁令及超 1/3 空白页预警）。
+
+### 3. `tech-bid-commitment` → `tech-bid-format`
+- **适用场景**：评标办法前附表要求提交独立承诺文件（如《履职尽责承诺》《服务承诺》《优惠承诺》等）。
+- **输入与产出**：源文件按两位数前缀落盘至 `05_commitments/*.md`（与技术暗标 `05_chapters/` 严格隔离），经 `tech-bid-commitment/scripts/audit_commitment.py` 机审零报错后，调用 `tech-bid-format/scripts/build_bid_docx.py --input-md ... --mode template --no-pagebreak-h1` 输出独立 `.docx` 至 `07_output/<项目名>-<承诺名>.docx`。

@@ -1,0 +1,13 @@
+{
+  "name": "tech-bid-skills",
+  "version": "1.0.0",
+  "description": "工程类技术标（施工组织设计/EPC技术方案/独立承诺文件）全流程编制、暗标排版与合规审计四件套技能包。",
+  "author": "databian",
+  "license": "MIT",
+  "suggestedPrompts": [
+    "请用 tech-bid-outline 解析我的招标文件，生成技术标大纲（Word版）和项目数据卡",
+    "请用 tech-bid-flow 启动一个新工程项目的技术标全流程编制",
+    "请用 tech-bid-format 把我的技术标 Markdown 按严苛暗标规则合成 Word 并做零空格/零空行审计",
+    "请用 tech-bid-commitment 按招标文件评标办法前附表编制最低风险的《履职尽责承诺》和《服务承诺》"
+  ]
+}
