@@ -26,12 +26,12 @@ description: >-
 - 向用户确认本项目的目标总页数（招标文件无明确要求时，主动按默认预设询问：**暗标按 `700` 页控制、明标按 `2000` 页控制**）及个性化微调要求（无微调则沿用默认基线）。
 
 ### 步骤 2：定向抽取招标与初稿信息
-- **提取招标文件关键信息**（`.docx` 直接秒级解析；Windows 下输入 `.doc` 会自动调用本机 Word/WPS COM 转为 `.docx` 后解析；若为 `.pdf` 且本地缺解析库，先按提示分段读取“投标人须知前附表”“评标办法前附表”“投标文件格式/附表”关键页，或请用户另存为 `.docx`）：
-  ```powershell
+- **提取招标文件关键信息**（`.docx` 在 Windows/macOS/Linux 均直接秒级解析；老格式 `.doc` 自动转换依赖 **Windows 本机 Word/WPS COM**，macOS/Linux 环境请先用 LibreOffice `soffice --headless --convert-to docx` 或人工另存为 `.docx` 后再解析；若为 `.pdf` 且本地缺解析库，先按提示分段读取“投标人须知前附表”“评标办法前附表”“投标文件格式/附表”关键页，或请用户另存为 `.docx`）：
+  ```bash
   python scripts/extract_bid_info.py bid "<招标文件路径>" -o "<项目工作目录>/02_extracted/招标关键信息摘录.md"
   ```
 - **提取已有初稿标题树**（仅模式 B，或需参考同类范本结构时执行）：
-  ```powershell
+  ```bash
   python scripts/extract_bid_info.py headings "<技术标docx路径>" --max-level 3 -o "<项目工作目录>/02_extracted/已有标题树.md"
   ```
 - 如需参考同类工程的三级标题颗粒度，可用 `headings` 命令按需抽取用户模板库中对应专业范本（若用户提供了本地历史技术标模板库目录），严禁整文件读取含大体积图片的 `.docx`。
@@ -55,7 +55,7 @@ description: >-
   - **三级标题（`###`）**：按“通用条款拆解型 + 工程定制展开型 + 难点建议闭环型 + 附表呼应位”展开；第 1 章施工方案、第 2 章质量保证措施、第 3 章安全技术方案的核心分项必须前后呼应；“对施工难点有科学合理的建议”下的三级标题与第 1 章施工难点逐条闭环。
   - **格式接口规范**：所有 `#` / `##` / `###` 标题行保持纯文字，**严禁手打 `1.` / `1.1.` / `1.1.1.` 序号**（由 Word 样式自动编号生成），也不要在标题行夹带标签；分值、写作要点、特性条目预设（特点 4–6 / 重点 6–8 / 难点 2–4 条）、附表复用说明与分页提醒，统一用引用块 `> ` 写在标题下方。
 - **套用模板输出 Word 版**：生成或修订 Markdown 大纲后，**必须运行 [render_outline_docx.py](./scripts/render_outline_docx.py) 套用模板（默认 [default-template.docx](./resources/default-template.docx) 或用户指定的项目模板）输出标准 Word 版《技术标框架大纲.docx》**，严格复用模板内置标题样式，严禁新建样式或手动修改段落格式：
-  ```powershell
+  ```bash
   python scripts/render_outline_docx.py "<项目工作目录>/03_outline/技术标框架大纲.md" -o "<项目工作目录>/03_outline/技术标框架大纲.docx"
   ```
 

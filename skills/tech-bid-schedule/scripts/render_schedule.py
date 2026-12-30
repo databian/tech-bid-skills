@@ -36,8 +36,16 @@ def configure_stdio() -> None:
                 pass
 
 
-def find_songti_path() -> str | None:
-    """全图统一优先使用宋体（SimSun）。"""
+CUSTOM_FONT_PATH: str | None = None
+
+
+def find_songti_path(custom_font: str | None = None) -> str | None:
+    """全图统一优先使用宋体（SimSun）；支持通过 --font 显式指定跨平台中文字体。"""
+    cf = custom_font or CUSTOM_FONT_PATH
+    if cf:
+        if Path(cf).is_file():
+            return cf
+        raise FileNotFoundError(f"指定的字体文件不存在：{cf}")
     candidates = [
         r"C:\Windows\Fonts\simsun.ttc",
         r"C:\Windows\Fonts\simsunb.ttf",
@@ -45,6 +53,8 @@ def find_songti_path() -> str | None:
         "/System/Library/Fonts/STSong.ttf",
         "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
         "/usr/share/fonts/truetype/arphic/uming.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
         r"C:\Windows\Fonts\simhei.ttf",
         r"C:\Windows\Fonts\msyh.ttc",
     ]
@@ -54,14 +64,14 @@ def find_songti_path() -> str | None:
     return None
 
 
-def load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+def load_font(size: int) -> ImageFont.FreeTypeFont:
     fp = find_songti_path()
-    if fp:
-        try:
-            return ImageFont.truetype(fp, size)
-        except Exception:
-            pass
-    return ImageFont.load_default()
+    if not fp:
+        raise RuntimeError(
+            "当前系统未检测到可用中文字体（宋体 SimSun / Songti / NotoSerifCJK），无法正确渲染中文工程图；"
+            "请安装宋体或中文字体，或通过 --font 指定 .ttf/.ttc 字体路径。"
+        )
+    return ImageFont.truetype(fp, size)
 
 
 def text_size(draw: ImageDraw.ImageDraw, text: str, font) -> tuple[int, int]:
@@ -559,28 +569,10 @@ def render_time_scaled_aoa(computed: dict, out_path: Path, dark_bid: bool = Fals
                     seen_dummy.add((mid_node, sn))
                     raw_dummy_edges.append((mid_node, sn))
 
-    dummy_edges: list[tuple[tuple[int, int], tuple[int, int]]] = []
-    seen_seg = set()
-    col_nodes_map: dict[int, list[int]] = defaultdict(list)
-    for t_v, ln_v in nodes:
-        col_nodes_map[t_v].append(ln_v)
-    for t_v in col_nodes_map:
-        col_nodes_map[t_v].sort()
+    # 直接保留真实逻辑虚箭线（绝不穿过同列无关中间节点强行拆段，彻底杜绝制造虚假依赖或双向死循环！）
+    dummy_edges: list[tuple[tuple[int, int], tuple[int, int]]] = list(raw_dummy_edges)
 
-    for u_n, v_n in raw_dummy_edges:
-        t_col = u_n[0]
-        l_u, l_v = u_n[1], v_n[1]
-        if l_v > l_u:
-            mids = [l for l in col_nodes_map[t_col] if l_u <= l <= l_v]
-        else:
-            mids = [l for l in reversed(col_nodes_map[t_col]) if l_v <= l <= l_u]
-        for a, b in zip(mids, mids[1:]):
-            seg = ((t_col, a), (t_col, b))
-            if seg not in seen_seg:
-                seen_seg.add(seg)
-                dummy_edges.append(seg)
-
-    # 2. 节点编号 1..N（严格 i < j）
+    # 2. 按全图 DAG 严格拓扑排序 + 时间升序赋予节点编号 1..N（数学保证每条实边和虚边严格 i < j）
     by_time: dict[int, list[tuple[int, int]]] = defaultdict(list)
     for n in nodes:
         by_time[n[0]].append(n)
@@ -606,12 +598,19 @@ def render_time_scaled_aoa(computed: dict, out_path: Path, dark_bid: bool = Fals
                 if indeg[v_n] == 0:
                     ready.append(v_n)
                     ready.sort(key=lambda x: x[1])
-        for n in col_nodes:
-            if n not in ordered_col:
-                ordered_col.append(n)
+        if len(ordered_col) != len(col_nodes):
+            raise RuntimeError(f"第 {t_val} 日同列虚箭线检测到逻辑环路，请检查工序紧前关系。")
         for n in ordered_col:
             node_num[n] = cur_no
             cur_no += 1
+
+    # 后置强校验：确保全图每一条实箭线与虚箭线均严格满足 i < j
+    for u_n, v_n in dummy_edges:
+        if node_num[u_n] >= node_num[v_n]:
+            raise RuntimeError(f"虚箭线节点编号逆序异常：{node_num[u_n]} -> {node_num[v_n]}")
+    for t in tasks:
+        if node_num[task_start_node[t["id"]]] >= node_num[task_end_node[t["id"]]]:
+            raise RuntimeError(f"工作 {t['id']} 节点编号逆序异常")
 
     # 3. 舒适横版画布 + 大宋体字号体系（标题 28px，工作名 20px，短工作 17px，工期/节点/标尺 18px）
     margin_l = 54
@@ -692,17 +691,49 @@ def render_time_scaled_aoa(computed: dict, out_path: Path, dark_bid: bool = Fals
         if wx1 > wx0:
             draw_wavy_line(draw, wx0, wx1, wy, fill=th["wave"], width=2 * S, amp=5.0 * S, period=16 * S)
 
-    # 5. 垂直虚箭线
+    # 5. 垂直虚箭线（同列存在跨越中间无关节点或区间重叠的虚箭线自动微小横向错位绕行，不叠画也不误穿中间节点）
+    col_lane_set: dict[int, set[int]] = defaultdict(set)
+    for n_t, n_ln in nodes:
+        col_lane_set[n_t].add(n_ln)
+    col_drawn_spans: dict[int, list[tuple[int, int, int]]] = defaultdict(list)  # (lo, hi, offset_slot)
+
     for u_n, v_n in dummy_edges:
-        vx = day_x(u_n[0])
-        uy = lane_y(u_n[1])
-        vy = lane_y(v_n[1])
-        if vy > uy:
-            draw_dashed_line(draw, vx, uy + node_r, vx, vy - node_r - 9 * S, fill=th["dummy"], width=2 * S, dash=10 * S, gap=7 * S)
-            draw_arrow_head(draw, vx, vy - node_r, "down", th["dummy"], size=11 * S)
-        elif vy < uy:
-            draw_dashed_line(draw, vx, uy - node_r, vx, vy + node_r + 9 * S, fill=th["dummy"], width=2 * S, dash=10 * S, gap=7 * S)
-            draw_arrow_head(draw, vx, vy + node_r, "up", th["dummy"], size=11 * S)
+        t_col = u_n[0]
+        l_u, l_v = u_n[1], v_n[1]
+        lo, hi = min(l_u, l_v), max(l_u, l_v)
+        crosses_mid = any(lo < ml < hi for ml in col_lane_set[t_col])
+        overlaps = [slot for slo, shi, slot in col_drawn_spans[t_col] if not (hi <= slo or lo >= shi)]
+        if not crosses_mid and 0 not in overlaps:
+            slot = 0
+        else:
+            slot = 1
+            while slot in overlaps:
+                slot = -slot if slot > 0 else (-slot + 1)
+        col_drawn_spans[t_col].append((lo, hi, slot))
+
+        vx = day_x(t_col)
+        uy = lane_y(l_u)
+        vy = lane_y(l_v)
+        if slot == 0:
+            if vy > uy:
+                draw_dashed_line(draw, vx, uy + node_r, vx, vy - node_r - 9 * S, fill=th["dummy"], width=2 * S, dash=10 * S, gap=7 * S)
+                draw_arrow_head(draw, vx, vy - node_r, "down", th["dummy"], size=11 * S)
+            elif vy < uy:
+                draw_dashed_line(draw, vx, uy - node_r, vx, vy + node_r + 9 * S, fill=th["dummy"], width=2 * S, dash=10 * S, gap=7 * S)
+                draw_arrow_head(draw, vx, vy + node_r, "up", th["dummy"], size=11 * S)
+        else:
+            dx = (1 if slot > 0 else -1) * (node_r + (abs(slot) * 10) * S)
+            x_side = vx + dx
+            sx_edge = vx + (node_r if dx > 0 else -node_r)
+            draw_dashed_line(draw, sx_edge, uy, x_side, uy, fill=th["dummy"], width=2 * S, dash=8 * S, gap=5 * S)
+            draw_dashed_line(draw, x_side, uy, x_side, vy, fill=th["dummy"], width=2 * S, dash=10 * S, gap=7 * S)
+            ex_edge = vx + (node_r if dx > 0 else -node_r)
+            if dx > 0:
+                draw_dashed_line(draw, x_side, vy, ex_edge + 9 * S, vy, fill=th["dummy"], width=2 * S, dash=8 * S, gap=5 * S)
+                draw.polygon([(ex_edge, vy), (ex_edge + 10 * S, vy - 5 * S), (ex_edge + 10 * S, vy + 5 * S)], fill=th["dummy"])
+            else:
+                draw_dashed_line(draw, x_side, vy, ex_edge - 9 * S, vy, fill=th["dummy"], width=2 * S, dash=8 * S, gap=5 * S)
+                draw_arrow_head(draw, ex_edge, vy, "right", th["dummy"], size=10 * S)
 
     # 6. 全部工作（实箭线 + 波浪线 + 大宋体名称 + 工期）
     short_stagger_counter: dict[int, int] = defaultdict(int)
@@ -887,15 +918,22 @@ def render_time_scaled_aoa(computed: dict, out_path: Path, dark_bid: bool = Fals
 
 
 def main() -> int:
+    global CUSTOM_FONT_PATH
     configure_stdio()
     ap = argparse.ArgumentParser(description="渲染工程进度计划横道图与双代号时标网络计划图（PNG）")
     ap.add_argument("--computed", required=True, help="schedule_engine.py 生成的 computed_schedule.json")
     ap.add_argument("--out-dir", required=True, help="输出 PNG 目录")
     ap.add_argument("--dark-bid", action="store_true", help="按暗标纯黑白规范渲染（无彩色、无身份信息）")
+    ap.add_argument("--font", default=None, help="可选：显式指定中文字体路径（推荐宋体 .ttc/.ttf）")
+    ap.add_argument("--allow-errors", action="store_true", help="允许对上游存在 errors 的模型强制渲染（默认拒绝）")
     ap.add_argument("--prefix", default="", help="输出文件名前缀（默认空）")
     args = ap.parse_args()
 
-    computed = json.loads(Path(args.computed).read_text(encoding="utf-8"))
+    CUSTOM_FONT_PATH = args.font
+    computed = json.loads(Path(args.computed).read_text(encoding="utf-8-sig"))
+    if computed.get("errors") and not args.allow_errors:
+        print(f"上游进度模型校验未通过，已拒绝出图（请先修复 errors 或显式加 --allow-errors）：{computed['errors']}", file=sys.stderr)
+        return 1
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 

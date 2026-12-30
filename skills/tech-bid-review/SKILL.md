@@ -117,7 +117,7 @@ python scripts/make_report.py --findings "<工作目录>/findings.json" \
 ## 五、持续进化与协同
 
 - **反馈入库**：收到用户意见后，按 [iteration-guide.md](./references/iteration-guide.md) 区分「规则词库 / 审核流程 / 报告格式 / 案例经验」，更新 `assets/rules.json` 或 `references/`，在 `CHANGELOG.md` 记录版本与原因。规则库改动无需改脚本，下次扫描立即生效。
-- **协同闭环**：与 `tech-bid-outline`（大纲）、`tech-bid-flow`（总控）、`tech-bid-format`（排版与物理暗标审计）、`tech-bid-commitment`（独立承诺）组成工程技术标全流程五件套。
+- **协同闭环**：与 `tech-bid-outline`（大纲）、`tech-bid-schedule`（进度计划）、`tech-bid-layout`（平面布置）、`tech-bid-flow`（总控）、`tech-bid-format`（排版与物理暗标审计）、`tech-bid-commitment`（独立承诺，并列交付）组成工程技术标全流程七件套。
 
 ## 六、参考资源索引
 

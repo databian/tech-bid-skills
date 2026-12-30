@@ -187,13 +187,13 @@ def stat_pdf(path: str, exclude_header_footer: bool = False, unique_images: bool
         height = page.rect.height
         for img in page.get_images(full=True):
             xref = img[0]
-            if unique_images:
-                xrefs.add(xref)
-                continue
             if exclude_header_footer:
                 rects = page.get_image_rects(xref)
                 if rects and all((r.y1 < height * 0.08 or r.y0 > height * 0.92) for r in rects):
                     continue
+            if unique_images:
+                xrefs.add(xref)
+                continue
             img_count += 1
         try:
             found = page.find_tables().tables
@@ -215,6 +215,8 @@ def stat_pdf(path: str, exclude_header_footer: bool = False, unique_images: bool
             last = (sig, bbox[3], height)
         if last:
             prev_last = last
+        else:
+            prev_last = None
 
     images = len(xrefs) if unique_images else img_count
     if unique_images:

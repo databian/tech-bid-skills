@@ -46,7 +46,7 @@ def configure_stdio() -> None:
 
 def load_rules(path: Path | None) -> dict:
     p = path or DEFAULT_RULES
-    return json.loads(p.read_text(encoding="utf-8"))
+    return json.loads(p.read_text(encoding="utf-8-sig"))
 
 
 def snippet(text: str, start: int, end: int, radius: int = 45) -> str:
@@ -111,7 +111,7 @@ def check_c1_scoring(files: list[dict], rules: dict, findings: list, aux: dict) 
     headings = []
     for f in bids:
         for b in f["blocks"]:
-            if b["type"] == "paragraph" and b["level"] and b["level"] <= 3:
+            if b.get("type") == "paragraph" and b.get("level") and b["level"] <= 3:
                 headings.append((f["name"], b))
     aux["c1_outline"] = [{"file": fn, "level": b["level"], "loc": b["loc"], "text": b["text"]}
                          for fn, b in headings]
@@ -198,10 +198,12 @@ def check_c2_tech(files: list[dict], rules: dict, findings: list, aux: dict) -> 
         sev = "提示" if neg else ("致命" if rule["category"] == "禁止" else "重大")
         hits.append({"rule_id": rule["id"], "category": rule["category"], "name": rule["name"],
                      "keyword": kw, "loc": f"{fn} {loc}", "quote": q, "negated": neg})
+        src_key = "batch1" if rule.get("batch") == "第一批" else ("batch2" if rule.get("batch") == "第二批" else "")
+        src_desc = rule.get("source") or rules["sources"].get(src_key) or f"自定义/地方规则（{rule.get('batch', '扩展规则')}）"
         add(findings, check_id, name, sev,
             f"{rule['batch']}{rule['category']}类：{rule['name']}" + ("（否定语境）" if neg else ""),
             f"{fn} {loc}", q,
-            f"依据：{rules['sources']['batch1' if rule['batch'] == '第一批' else 'batch2']}"
+            f"依据：{src_desc}"
             + (f"；限制条件：{rule['limit']}" if rule.get("limit") else ""),
             ("确认是否为正向采用；若仅作禁用说明可忽略" if neg else
              f"删除或替换为：{rule.get('alternative', '现行允许工艺')}；限制类须结合限制条件与工程实际判定"),
@@ -268,12 +270,23 @@ def check_c3_targets(files: list[dict], rules: dict, findings: list, aux: dict) 
                     "招标文件采用“日历天”，技术标写成“天”易被认定不响应工期要求",
                     f"全文统一改为“{pv}{primary[1]}”，并核对所有工期节点", True,
                     "C3-UNIT")
-    tnums = set(x["num"] for x in td)
-    bnums = set(x["num"] for x in bd)
+    # 优先比对紧邻“总工期/计划工期/合同工期/工期目标”的主工期数值，防止响应时间等杂项数字掩盖总工期冲突
+    main_dur_kw_re = re.compile(r"(?:总工期|计划工期|合同工期|工期目标|施工总工期|工期要求)[^。；\n]{0,24}?(\d+(?:\.\d+)?)\s*(日历天|日历日|天|工作日|个月|月|周)")
+
+    def primary_durations(fls):
+        out_nums = set()
+        for f in fls:
+            for b in f["blocks"]:
+                for m in main_dur_kw_re.finditer(b["text"]):
+                    out_nums.add(float(m.group(1)))
+        return out_nums
+
+    tnums = primary_durations(tenders) or set(x["num"] for x in td)
+    bnums = primary_durations(bids) or set(x["num"] for x in bd)
     if tnums and bnums and not (tnums & bnums):
-        add(findings, check_id, name, "重大", "技术标未出现招标文件中的工期天数", "-",
+        add(findings, check_id, name, "重大", "技术标总工期数值与招标文件不一致", "-",
             f"招标文件：{sorted(tnums)[:8]}；技术标：{sorted(bnums)[:8]}",
-            "工期数值完全不匹配", "核查是否套用其他项目工期或漏写总工期", True, "C3-DUR")
+            "总工期核心数值完全不匹配", "核查是否套用其他项目工期或总工期未响应招标要求", True, "C3-DUR")
 
     # 目标关键词对照
     kw = rules["units"]["quality_keywords"] + rules["units"]["safety_keywords"]
@@ -308,8 +321,18 @@ def check_c3_targets(files: list[dict], rules: dict, findings: list, aux: dict) 
                     if is_negated(txt, m.start(), m.end()):
                         continue
                     cm = INFLATE_CORE_RE.search(seg)
-                    if cm and tender_full and cm.group(0) in tender_full:
-                        continue  # 招标文件本身已明确要求该指标
+                    if cm and tender_full:
+                        # 仅当招标文件以肯定语境（非“不要求/无要求/不设”）明确要求该指标时才豁免
+                        core_kw = cm.group(0)
+                        tender_requires = False
+                        for tm in re.finditer(re.escape(core_kw), tender_full):
+                            t_left = tender_full[max(0, tm.start() - 18): tm.start()]
+                            t_left = re.split(r"[。；;！？!?\n]", t_left)[-1]
+                            if not re.search(r"(不要求|无要求|不设|未要求|不作要求|不得|禁止|免予)", t_left):
+                                tender_requires = True
+                                break
+                        if tender_requires:
+                            continue
                     q = snippet(txt, m.start(), m.end())
                     infl_hits.append({"file": f["name"], "loc": b["loc"], "match": seg, "quote": q})
                     if reported < 12:
@@ -337,17 +360,28 @@ def check_c4_identity(files: list[dict], rules: dict, findings: list, aux: dict,
             "未检出暗标标识", "如为暗标请显式传入 --dark-bid", True)
         return
     idr = rules["identity"]
-    allow = [a for a in allowlist if a and a.strip()]
+    allow = sorted({a.strip() for a in allowlist if a and a.strip()}, key=len, reverse=True)
 
-    def allowed(q: str) -> bool:
-        return any(a in q for a in allow)
+    def mask_allowlist(text: str) -> str:
+        """仅掩码文本中精确匹配的白名单实体本身（用等长空白占位），绝不豁免旁边其他身份词。"""
+        if not allow:
+            return text
+        masked = text
+        for term in allow:
+            masked = masked.replace(term, " " * len(term))
+        return masked
+
+    def fully_allowed(val: str) -> bool:
+        """仅当去除白名单词与常见标点空白后无剩余实质内容时，才视为纯白名单豁免。"""
+        rem = re.sub(r"[\s，,。；;：:、（）()《》\-—–_]+", "", mask_allowlist(val))
+        return not rem
 
     # 文档元数据（含 WPS docProps/custom.xml 硬件指纹）、页眉页脚、批注
     for f in bids:
         meta = f.get("meta", {})
         for k, v in meta.items():
             vl = v.strip().lower()
-            if not vl or allowed(v):
+            if not vl or fully_allowed(v):
                 continue
             if k.startswith("custom:"):
                 add(findings, check_id, name, "重大", f"自定义/WPS 文档属性存在指纹：{k}={v[:60]}",
@@ -366,13 +400,13 @@ def check_c4_identity(files: list[dict], rules: dict, findings: list, aux: dict,
                                  (f.get("hidden", []), "批注/脚注")):
             for item in part_list:
                 txt = (item.get("text") or "").strip()
-                if txt and not allowed(txt):
+                if txt and not fully_allowed(txt):
                     add(findings, check_id, name, "致命", f"{label}含文字内容",
                         f"{f['name']} [{item.get('part', label)}]", txt[:200],
                         "暗标通常禁止页眉页脚/批注，且可能含身份标识",
                         "删除页眉、页脚、批注、脚注及域代码", True, "C4-PART")
 
-    # 身份词全模式扫描（不因首个模式命中而截断，汇报每模式代表样本 + 全文总命中数）
+    # 身份词全模式扫描：先仅对白名单词本身做等长掩码，绝不因同句含工程名而吞掉旁边的“我公司”
     patterns = [
         ("自称/投标人口径", idr["self_reference"], "致命", "改用“施工单位”“本方案”等中性表述", "C4-SELF"),
         ("单位名称后缀", idr["company_suffix"], "重大", "删除具体公司名，替换为中性表述", "C4-COMP"),
@@ -385,22 +419,17 @@ def check_c4_identity(files: list[dict], rules: dict, findings: list, aux: dict,
     for label, pats, sev, sug, rid in patterns:
         for f in bids:
             full = "\n".join(b["text"] for b in f["blocks"])
+            masked_full = mask_allowlist(full)
             cat_reported = 0
             for pat in pats:
                 is_re = pat.startswith("(") or "[" in pat or "\\" in pat
                 if is_re:
-                    raw_matches = [(m.start(), m.end(), m.group(0)) for m in re.finditer(pat, full, re.I)]
+                    raw_matches = [(m.start(), m.end(), m.group(0)) for m in re.finditer(pat, masked_full, re.I)]
                 else:
-                    raw_matches = [(m.start(), m.start() + len(pat), pat) for m in re.finditer(re.escape(pat), full)]
+                    raw_matches = [(m.start(), m.start() + len(pat), pat) for m in re.finditer(re.escape(pat), masked_full)]
                 if not raw_matches:
                     continue
-                filtered = []
-                for s, e, val in raw_matches:
-                    q = snippet(full, s, e)
-                    if not allowed(q):
-                        filtered.append((s, e, val, q))
-                if not filtered:
-                    continue
+                filtered = [(s, e, val, snippet(full, s, e)) for s, e, val in raw_matches]
                 c4_summary.append({
                     "file": f["name"], "category": label, "pattern": pat,
                     "total_hits": len(raw_matches), "non_allowlist_hits": len(filtered),
@@ -409,7 +438,7 @@ def check_c4_identity(files: list[dict], rules: dict, findings: list, aux: dict,
                     if cat_reported >= 30:
                         break
                     add(findings, check_id, name, sev, f"{label}疑似泄露：{val}", f["name"], q,
-                        f"暗标不得出现任何可推断投标人身份的信息（模式「{pat}」全文命中 {len(raw_matches)} 处，非白名单 {len(filtered)} 处）",
+                        f"暗标不得出现任何可推断投标人身份的信息（模式「{pat}」排除白名单实体后全文命中 {len(filtered)} 处）",
                         sug, True, rid)
                     cat_reported += 1
     aux["c4_pattern_summary"] = c4_summary
@@ -475,7 +504,8 @@ def check_c5_subcontract(files: list[dict], rules: dict, findings: list, aux: di
 
 def check_c6_staff(files: list[dict], rules: dict, findings: list, aux: dict) -> None:
     check_id, name = "C6", "安全管理人员配备与资信标一致性"
-    credits = by_role(files, "资信标") or by_role(files, "招标文件")
+    credits = by_role(files, "资信标")
+    tenders = by_role(files, "招标文件")
     bids = by_role(files, "技术标")
     sr = rules["safety_staff"]
     cnt = re.compile(sr["count_regex"])
@@ -489,20 +519,22 @@ def check_c6_staff(files: list[dict], rules: dict, findings: list, aux: dict) ->
                                 "counts": cnt.findall(b["text"])})
         return out
 
-    cr, br = collect(credits), collect(bids)
+    cr, tr, br = collect(credits), collect(tenders), collect(bids)
     aux["c6_credit_safety_staff"] = cr[:60]
+    aux["c6_tender_safety_staff"] = tr[:60]
     aux["c6_bid_safety_staff"] = br[:60]
     cnums = set(x for r in cr for x in r["counts"])
     bnums = set(x for r in br for x in r["counts"])
     if cnums and bnums and cnums != bnums:
         add(findings, check_id, name, "重大", "安全管理人员配备人数与资信标不一致",
             "-", f"资信标：{sorted(cnums)}；技术标：{sorted(bnums)}",
-            "按岗位/人数/资格证要求逐项比对",
+            "按岗位/人数/资格证要求逐项比对（并对照建质规〔2025〕3号法定底线）",
             "以资信标拟派人员为准统一技术标组织机构、人员表及安全管理人员配置；暗标不得写姓名", True,
             "C6-COUNT")
     if not credits:
-        add(findings, check_id, name, "提示", "未提供资信标，无法核对人员配备", "-", "",
-            "缺少 role=资信标 文件", "补充资信标（拟派项目管理人员/专职安全生产管理人员表）", True)
+        add(findings, check_id, name, "提示", "未提供资信标，无法完成拟派安全管理人员逐项一致性核对", "-", "",
+            "缺少 role=资信标 文件（不以招标文件顶替资信标拟派人员表）",
+            "补充资信标（拟派项目管理人员/专职安全生产管理人员表），并按建质规〔2025〕3号核对最低配备", True, "C6-NO-CREDIT")
 
 
 def _extract_topic_values(topic: str, text: str, kws: list[str], safety_cnt_re: re.Pattern,
@@ -571,6 +603,26 @@ def run(extracted: dict, rules: dict, dark_bid: bool = False, allowlist: list[st
     findings: list[dict] = []
     aux: dict = {}
     allowlist = allowlist or []
+
+    # 阻断性输入完整性核查：严禁在文件解析失败或技术标为空时输出“零重大问题”假象
+    extract_errors = []
+    for f in files:
+        err = f.get("error")
+        if err:
+            extract_errors.append({"file": f.get("name"), "role": f.get("role"), "error": err})
+            sev = "致命" if f.get("role") == "技术标" else "重大"
+            add(findings, "C0", "输入文件抽取完整性", sev,
+                f"文件解析失败，未纳入有效审查：{f.get('name')}", f.get("name", "-"), str(err),
+                "extract_bid.py 返回解析错误，对应文件内容缺失",
+                "先转换文件格式（如 .doc→.docx / 扫描件 OCR）或安装依赖后重新抽取与扫描", False, "C0-EXTRACT-FAIL")
+        elif f.get("role") == "技术标" and not f.get("blocks"):
+            extract_errors.append({"file": f.get("name"), "role": "技术标", "error": "抽取正文为空"})
+            add(findings, "C0", "输入文件抽取完整性", "致命",
+                f"技术标抽取文本为空：{f.get('name')}", f.get("name", "-"), "blocks=0",
+                "技术标未能抽取出任何有效文本（可能为纯扫描件图片）",
+                "请先 OCR 或提供可编辑 DOCX/文本型 PDF 后重审", False, "C0-EMPTY-BID")
+    aux["c0_extract_errors"] = extract_errors
+
     check_c1_scoring(files, rules, findings, aux)
     check_c2_tech(files, rules, findings, aux)
     check_c3_targets(files, rules, findings, aux)
@@ -616,7 +668,7 @@ def main():
     args = ap.parse_args()
     rules = load_rules(Path(args.rules) if args.rules else None)
     if args.extracted:
-        extracted = json.loads(Path(args.extracted).read_text(encoding="utf-8"))
+        extracted = json.loads(Path(args.extracted).read_text(encoding="utf-8-sig"))
     else:
         mapping = []
         for role, paths in (("技术标", args.bid), ("招标文件", args.tender), ("资信标", args.credit),

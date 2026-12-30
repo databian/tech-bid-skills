@@ -97,8 +97,12 @@ def parse_outline_markdown(md_text, include_notes=False):
     start_idx = 0
     for idx, line in enumerate(lines[:60]):
         if line.strip() == "---":
-            # 确认之前确实有非空标题或说明块（文档元信息头）
-            if any(l.strip() for l in lines[:idx]):
+            pre = [l.strip() for l in lines[:idx] if l.strip()]
+            # 仅当 --- 之前不含任何二级及以上子标题，且包含元信息特征（> 引用或 - **键值）才视为文档元信息头跳过，防止吞掉真实第一章
+            has_sub_heading = any(re.match(r"^#{2,6}\s+", l) for l in pre)
+            h1_count = sum(1 for l in pre if re.match(r"^#\s+", l))
+            has_meta_clue = any(l.startswith(">") or l.startswith("- **") or "大纲" in l or "框架" in l for l in pre)
+            if pre and not has_sub_heading and h1_count <= 1 and has_meta_clue:
                 start_idx = idx + 1
             break
 
@@ -148,8 +152,10 @@ def render_docx(outline_md_path, template_docx_path, output_docx_path, include_n
         raise FileNotFoundError(f"找不到大纲 Markdown 文件：{outline_md_path}")
     if not os.path.exists(template_docx_path):
         raise FileNotFoundError(f"找不到 Word 模板文件：{template_docx_path}")
+    if os.path.abspath(template_docx_path).lower() == os.path.abspath(output_docx_path).lower():
+        raise ValueError("输出路径不能与输入模板路径相同，以免破坏原模板文件。")
 
-    with open(outline_md_path, "r", encoding="utf-8") as f:
+    with open(outline_md_path, "r", encoding="utf-8-sig") as f:
         md_text = f.read()
 
     items = parse_outline_markdown(md_text, include_notes=include_notes)
@@ -194,12 +200,25 @@ def render_docx(outline_md_path, template_docx_path, output_docx_path, include_n
         if out_dir and not os.path.exists(out_dir):
             os.makedirs(out_dir, exist_ok=True)
 
-        with zipfile.ZipFile(output_docx_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
-            for item in zin.infolist():
-                if item.filename == "word/document.xml":
-                    zout.writestr(item, new_doc_bytes)
-                else:
-                    zout.writestr(item, zin.read(item.filename))
+        tmp_out = output_docx_path + ".tmp_outline"
+        try:
+            with zipfile.ZipFile(tmp_out, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                for item in zin.infolist():
+                    fn = item.filename
+                    if fn.startswith("customXml/") or fn == "docProps/custom.xml":
+                        continue
+                    if fn == "word/document.xml":
+                        zout.writestr(item, new_doc_bytes)
+                    else:
+                        zout.writestr(item, zin.read(fn))
+            os.replace(tmp_out, output_docx_path)
+        except Exception:
+            if os.path.exists(tmp_out):
+                try:
+                    os.remove(tmp_out)
+                except OSError:
+                    pass
+            raise
 
     counts = {}
     for kind, lvl, _ in items:

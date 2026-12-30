@@ -48,7 +48,7 @@ DEFAULT_DARK_FORBIDDEN = (
 
 HEADING_LINE_RE = re.compile(r"^(#{1,7})\s+(.+)$")
 MANUAL_NUM_RE = re.compile(
-    r"^(\d+(?:\.\d+)*(?:[.、．](?!\d)|\s)|（[一二三四五六七八九十0-9]+）|[一二三四五六七八九十]+、|第[一二三四五六七八九十0-9]+[章节])"
+    r"^(\d+(?:\.\d+)*(?:[.、．](?!\d)|\s)|（[一二三四五六七八九十0-9]+）|[一二三四五六七八九十]+、|\d+[）)]|[a-zA-Z][.)）]|第[一二三四五六七八九十0-9]+[章节])"
 )
 WRONG_CN_PREFIX_RE = re.compile(r"^([一二三四五六七八九十]+、|（[一二三四五六七八九十]+）)")
 PAREN_LINE_RE = re.compile(r"^（\d+）")
@@ -210,7 +210,7 @@ def cmd_status(project_dir):
     has_data_card = os.path.isfile(data_card_path)
     pending_placeholders = 0
     if has_data_card:
-        with open(data_card_path, "r", encoding="utf-8") as f:
+        with open(data_card_path, "r", encoding="utf-8-sig") as f:
             dc_text = f.read()
         pending_placeholders = len(re.findall(r"待人工提供|待回填|待补充", dc_text))
 
@@ -220,10 +220,10 @@ def cmd_status(project_dir):
 
     total_chapter_chars = 0
     for ch in chapters:
-        with open(ch, "r", encoding="utf-8") as f:
+        with open(ch, "r", encoding="utf-8-sig") as f:
             total_chapter_chars += len(re.sub(r"\s+", "", f.read()))
 
-    if outputs or reviews:
+    if outputs or (chapters and any("PDCA" in os.path.basename(r) or "排版校验" in os.path.basename(r) for r in reviews)):
         stage = "阶段 4：PDCA 审改与定稿阶段"
         next_step = "运行 `check` 机审并对照评分表完成分级审改清单，定点修订后更新最终 .docx。"
     elif chapters:
@@ -244,7 +244,7 @@ def cmd_status(project_dir):
 
     print(f"# 项目断点状态盘点：{os.path.basename(abs_dir)}")
     print(f"- **项目路径**：`{abs_dir}`")
-    print(f"- **总控 README.md**：{'✅ 已存在' if readme_exists else '⚠️ 缺失（建议按 GEMINI.md 补建）'}")
+    print(f"- **总控 README.md**：{'✅ 已存在' if readme_exists else '⚠️ 缺失（建议按项目总控规范补建）'}")
     print(f"- **01_inputs 输入资料**：{len(inputs)} 个文件")
     print(f"- **02_extracted 数据卡**：{'✅ 已有《项目数据卡.md》' if has_data_card else '❌ 尚未生成'}"
           + (f"（含 {pending_placeholders} 处待回填/补充标记）" if has_data_card else ""))
@@ -257,7 +257,24 @@ def cmd_status(project_dir):
     print(f"- **建议下一步**：{next_step}")
 
 
-def cmd_check(project_dir, dark_bid=False, forbidden_words="", allow_extra_tables=False, output_path=None, target_pages=None):
+def _read_locked_target_pages(abs_dir):
+    for rel in ("README.md", os.path.join("02_extracted", "项目数据卡.md")):
+        p = os.path.join(abs_dir, rel)
+        if not os.path.isfile(p):
+            continue
+        try:
+            txt = open(p, "r", encoding="utf-8-sig").read()
+        except Exception:
+            continue
+        m = re.search(r"(?:目标总页数|目标页数控制|明/暗标与目标页数)[^\n]{0,30}?(\d{2,4})\s*页", txt)
+        if m:
+            val = int(m.group(1))
+            if 20 <= val <= 10000:
+                return val
+    return None
+
+
+def cmd_check(project_dir, dark_bid=False, forbidden_words="", allow_extra_tables=False, output_path=None, target_pages=None, strict=False):
     abs_dir = os.path.abspath(project_dir)
     if not os.path.isdir(abs_dir):
         raise FileNotFoundError(f"项目目录不存在：{abs_dir}")
@@ -292,7 +309,7 @@ def cmd_check(project_dir, dark_bid=False, forbidden_words="", allow_extra_table
 
     for fpath in chapter_files:
         fname = os.path.basename(fpath)
-        with open(fpath, "r", encoding="utf-8") as f:
+        with open(fpath, "r", encoding="utf-8-sig") as f:
             lines = f.read().splitlines()
 
         non_ws_chars = sum(len(re.sub(r"\s+", "", l)) for l in lines)
@@ -451,8 +468,14 @@ def cmd_check(project_dir, dark_bid=False, forbidden_words="", allow_extra_table
         out_lines.append(f"| `{fn}` | {cnt} | {pct:.1f}% | {est_pages:.1f} |")
     est_total_pages = total_chars / 700.0
     out_lines.append(f"| **合计** | **{total_chars}** | **100.0%** | **{est_total_pages:.1f}** |")
-    effective_target = target_pages if (target_pages and target_pages > 0) else (DEFAULT_PAGES_DARK if dark_bid else DEFAULT_PAGES_OPEN)
-    target_src = "指定目标" if (target_pages and target_pages > 0) else ("暗标默认预设" if dark_bid else "明标默认预设")
+    locked_pages = _read_locked_target_pages(abs_dir) if not (target_pages and target_pages > 0) else None
+    if target_pages and target_pages > 0:
+        effective_target, target_src = target_pages, "命令行指定目标"
+    elif locked_pages:
+        effective_target, target_src = locked_pages, "项目文档锁定目标"
+    else:
+        effective_target = DEFAULT_PAGES_DARK if dark_bid else DEFAULT_PAGES_OPEN
+        target_src = "暗标默认预设" if dark_bid else "明标默认预设"
     pct_done = (est_total_pages / effective_target * 100.0) if effective_target else 0.0
     out_lines.append("")
     out_lines.append(
@@ -473,6 +496,11 @@ def cmd_check(project_dir, dark_bid=False, forbidden_words="", allow_extra_table
         f"手打标题={len(manual_heading_hits)}, 四级碰撞={len(h4_paren_collision_hits)}, "
         f"漏套四级={len(h3_unformatted_short_hits)}, 拔高目标={len(target_inflation_hits)}, 表格={len(table_hits)}, 总字数={total_chars}"
     )
+    if strict:
+        has_p0 = bool(placeholder_hits or wrong_cn_prefix_hits or (dark_bid and dark_hits))
+        has_p1 = bool(manual_heading_hits or h4_paren_collision_hits or target_inflation_hits)
+        if has_p0 or has_p1:
+            sys.exit(1)
 
 
 def main():
@@ -495,7 +523,8 @@ def main():
     p_chk.add_argument("--dark-bid", action="store_true", help="开启暗标严格敏感词检查")
     p_chk.add_argument("--forbidden-words", default="", help="附加禁用词，逗号分隔（如企业简称、人员名）")
     p_chk.add_argument("--allow-extra-tables", action="store_true", help="允许正文使用自定义表格")
-    p_chk.add_argument("--target-pages", type=int, default=None, help="目标总页数（默认暗标 700 页 / 明标 2000 页）")
+    p_chk.add_argument("--target-pages", type=int, default=None, help="目标总页数（优先读取 README/数据卡锁定值，否则默认暗标 700 / 明标 2000）")
+    p_chk.add_argument("--strict", action="store_true", help="存在 P0/P1 违规时返回非 0 退出码")
     p_chk.add_argument("-o", "--output", default=None, help="自定义输出报告路径")
 
     args = parser.parse_args()
@@ -511,6 +540,7 @@ def main():
             allow_extra_tables=args.allow_extra_tables,
             output_path=args.output,
             target_pages=args.target_pages,
+            strict=args.strict,
         )
 
 

@@ -162,9 +162,12 @@ def normalize_lines(raw_lines, special_h3_names, max_h4_len):
     out = []
     i = 0
     n = len(raw_lines)
+    cur_h_lvl = 0
     while i < n:
         s = raw_lines[i]
         hm = H_RE.match(s)
+        if hm:
+            cur_h_lvl = len(hm.group(1))
 
         # 1. 特殊 ### 块（工程特点 / 施工重点 / 施工难点）
         if hm and len(hm.group(1)) == 3 and hm.group(2).strip() in special_h3_names:
@@ -231,9 +234,9 @@ def normalize_lines(raw_lines, special_h3_names, max_h4_len):
                 out.extend(seg)
             continue
 
-        # 3. 处于 ### 下的 （n） 短标题 -> 升格 ####
+        # 3. 仅当处于 ### (cur_h_lvl == 3) 下的 （n） 短标题 -> 升格 ####，避免误伤 H1/H2 下的合法列表
         pm = PAREN_RE.match(s)
-        if pm:
+        if pm and cur_h_lvl == 3:
             inner = pm.group(2).strip()
             if "。" not in inner and len(inner) <= max_h4_len:
                 out.append("#### " + inner)
@@ -254,7 +257,7 @@ def normalize_lines(raw_lines, special_h3_names, max_h4_len):
 
 
 def normalize_file(fpath, special_h3_names, max_h4_len, dry_run=False):
-    with open(fpath, "r", encoding="utf-8") as f:
+    with open(fpath, "r", encoding="utf-8-sig") as f:
         raw_lines = [l.strip() for l in f if l.strip()]
 
     final_lines = normalize_lines(raw_lines, special_h3_names, max_h4_len)

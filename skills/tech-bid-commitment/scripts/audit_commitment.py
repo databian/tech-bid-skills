@@ -23,7 +23,7 @@ PLACEHOLDER_RE = re.compile(
 
 HEADING_LINE_RE = re.compile(r"^(#{1,7})\s+(.+)$")
 MANUAL_NUM_RE = re.compile(
-    r"^(\d+(?:\.\d+)*(?:[.、．](?!\d)|\s)|（[一二三四五六七八九十0-9]+）|[一二三四五六七八九十]+、|第[一二三四五六七八九十0-9]+[章节])"
+    r"^(\d+(?:\.\d+)*(?:[.、．](?!\d)|\s)|（[一二三四五六七八九十0-9]+）|[一二三四五六七八九十]+、|\d+[）)]|[a-zA-Z][.)）]|第[一二三四五六七八九十0-9]+[章节])"
 )
 
 PENALTY_RE = re.compile(
@@ -80,7 +80,7 @@ def collect_files(input_path):
 
 
 def audit_single_file(fpath, args, old_words, required_topics):
-    with open(fpath, "r", encoding="utf-8") as f:
+    with open(fpath, "r", encoding="utf-8-sig") as f:
         text = f.read()
     lines = text.splitlines()
     non_ws = len(re.sub(r"\s+", "", text))
@@ -207,6 +207,7 @@ def main():
     parser.add_argument("--required-topics", default="", help="逗号分隔的必含评分关键词")
     parser.add_argument("--old-project-words", default="", help="额外需排查的历史项目/单位词，逗号分隔")
     parser.add_argument("--dark-bid", action="store_true", help="开启暗标脱敏审查")
+    parser.add_argument("--strict", action="store_true", help="存在缺项、串味、占位符、拔高目标、手打序号或暗标违规时返回非 0 退出码")
     parser.add_argument("-o", "--output", default=None, help="输出 Markdown 机审报告路径")
     args = parser.parse_args()
 
@@ -233,6 +234,18 @@ def main():
         print(f"REPORT_SAVED: {args.output}")
 
     print(report_md)
+    if args.strict:
+        failed = any(
+            r["missing_topics"]
+            or r["old_word_hits"]
+            or r["placeholders"]
+            or r["inflation_hits"]
+            or r["manual_headings"]
+            or (args.dark_bid and r["dark_hits"])
+            for r in results
+        )
+        if failed:
+            sys.exit(1)
 
 
 if __name__ == "__main__":

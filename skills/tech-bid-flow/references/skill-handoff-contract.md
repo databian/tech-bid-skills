@@ -8,7 +8,7 @@
 
 ```text
 <项目工作目录>/
-├── README.md                    # [总控] 项目唯一进度与红线总控（遵循 GEMINI.md 规范）
+├── README.md                    # [总控] 项目唯一进度、目标页数与红线总控
 ├── 01_inputs/                   # [人] 招标文件、工程量清单、图纸/地勘、答疑补遗
 ├── 02_extracted/                # [outline → flow] 定向抽取与唯一事实口径
 │   ├── 招标关键信息摘录.md
@@ -56,8 +56,8 @@
   1. 文件名以两位数字开头（`01_`、`02_`……），按字典序即全书章节顺序；
   2. 所有 `#` / `##` / `###` / `####` 标题行保持**纯文本、零手打序号**，由 `tech-bid-format` 根据模板或《项目数据卡.md》第八节规则统一套用样式与自动编号；
   3. 仅在章首一级标题前或附表前插入显式分页标记（例如独立一行 `<!-- pagebreak -->`），其余位置不插分页符，严禁连续空行；
-  4. 图表/附表插入位采用显式标记（如 `<!-- table: 附表一 -->` 或标准 Markdown 表格 / `![图题](相对路径)`），交由 `tech-bid-format` 按模板表格样式居中渲染。
-- **排版配置源**：优先读取《项目数据卡.md》第一、七、八节（明标/暗标规则、字体行距、编号体系、页边距、禁加粗/零空格/零空行等），未覆盖项沿用默认模板样式（`tech-bid-outline/resources/default-template.docx` 或用户指定的项目 `.docx` 模板）。
+  4. 图表/附表插入位统一采用标准 Markdown 表格（支持 `<br>` 表头软换行）或标准 Markdown 图片语法 `![图题](相对路径)`，交由 `tech-bid-format` 按模板表格样式居中渲染。
+- **排版配置源**：优先读取《项目数据卡.md》第一、七、八节（明标/暗标规则、字体行距、编号体系、页边距、禁加粗/零空格/零空行等），未覆盖项沿用 `tech-bid-format/resources/default-template.docx`（或用户指定的项目 `.docx` 模板）。
 - **标准调用入口（`../tech-bid-format/SKILL.md`）**：
   1. 层级预处理：`python scripts/normalize_hierarchy.py "<项目目录>/05_chapters"`
   2. Word 合成：`python scripts/build_bid_docx.py --chapters-dir "<项目目录>/05_chapters" --mode <template|dark-bid> [--preset strict-dark] -o "<项目目录>/07_output/<项目名>-技术标.docx"`

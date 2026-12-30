@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""工程施工总平面布置图高清矢量渲染器（纯 Pillow，300 DPI PNG 输出）：
+"""工程施工总平面布置图高清工程图渲染器（纯 Pillow，300 DPI PNG 输出）：
 - 支持三阶段同步渲染：基础阶段、主体阶段、装饰阶段（及市政/农田等自定义阶段）；
-- 支持「无原图自绘」与「基于招标/设计总平图底图叠绘（--base-image，含原图签章遮罩与暗标线稿灰度化）」；
-- 严格包含全部房建核心要素：大门（含洗车池/门卫）、场内道路（含宽标注与行车箭头）、规范指北针、
+- 支持「无原图自绘」与「基于招标/设计总平图底图叠绘（--base-image，支持通过 base_mask_rects 遮盖原图签章与暗标线稿灰度化）」；
+- 严格包含全部房建核心要素：大门（含洗车池/门卫）、场内道路（含宽标注与行车箭头）、规范指北针（支持 north_angle_deg 任意角度旋转）、
   封闭围挡、大型施工机械（塔吊+精确比例回转半径圈、施工电梯、汽车吊、混凝土泵车）、三区临建、规范比例尺与右侧独立图例栏；
-- 全图统一宋体（SimSun），大字号清晰易读，舒适横版比例（约 1.50:1）；
+- 全图统一宋体（SimSun，跨平台支持 --font 指定中文字体），大字号清晰易读，舒适横版比例（约 1.52:1）；
 - 支持 --dark-bid 纯黑白模式（0 彩色像素、全常规宋体、零公司/人名信息）。
 
 用法：
-    python render_layout.py --validated layout_validated.json --out-dir ./04_plans [--dark-bid] [--base-image 底图.png] [--prefix 项目简称]
+    python render_layout.py --validated layout_validated.json --out-dir ./04_plans [--dark-bid] [--base-image 底图.png] [--font 字体路径] [--prefix 项目简称]
 """
 from __future__ import annotations
 
@@ -31,30 +31,38 @@ def configure_stdio() -> None:
                 pass
 
 
-def find_songti_path() -> str | None:
+def find_songti_path(explicit_font: str | None = None) -> str:
+    if explicit_font:
+        p = Path(explicit_font)
+        if not p.is_file():
+            raise FileNotFoundError(f"指定的中文字体文件不存在：{explicit_font}")
+        return str(p)
     candidates = [
         r"C:\Windows\Fonts\simsun.ttc",
         r"C:\Windows\Fonts\simsunb.ttf",
         "/System/Library/Fonts/Supplemental/Songti.ttc",
         "/System/Library/Fonts/STSong.ttf",
         "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSerifCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/arphic/uming.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         r"C:\Windows\Fonts\simhei.ttf",
         r"C:\Windows\Fonts\msyh.ttc",
     ]
     for p in candidates:
         if Path(p).is_file():
             return p
-    return None
+    raise RuntimeError(
+        "未在系统中找到可用的中文字体（如 SimSun / Songti / NotoSerifCJK / WQY）。"
+        "请安装中文字体（如 Ubuntu/Debian 执行 `sudo apt install fonts-noto-cjk`），"
+        "或通过 `--font /path/to/songti.ttf` 显式指定字体文件。"
+    )
 
 
-def load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    fp = find_songti_path()
-    if fp:
-        try:
-            return ImageFont.truetype(fp, size)
-        except Exception:
-            pass
-    return ImageFont.load_default()
+def load_font(size: int, font_path: str | None = None) -> ImageFont.FreeTypeFont:
+    fp = find_songti_path(font_path)
+    return ImageFont.truetype(fp, size)
 
 
 def text_size(draw: ImageDraw.ImageDraw, text: str, font) -> tuple[int, int]:
@@ -200,19 +208,36 @@ def get_theme(dark_bid: bool) -> dict:
     }
 
 
-def draw_north_arrow(draw: ImageDraw.ImageDraw, cx: float, cy: float, radius: float, th: dict, font, S: int) -> None:
-    """绘制标准建筑总图指北针。"""
+def draw_north_arrow(
+    draw: ImageDraw.ImageDraw,
+    cx: float,
+    cy: float,
+    radius: float,
+    th: dict,
+    font,
+    S: int,
+    angle_deg: float = 0.0,
+) -> None:
+    """绘制标准建筑总图指北针，支持 north_angle_deg 顺时针偏转角度。"""
     draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill=(255, 255, 255), outline=th["border"], width=2 * S)
-    tip = (cx, cy - radius * 0.85)
-    bot = (cx, cy + radius * 0.72)
-    left = (cx - radius * 0.34, cy + radius * 0.42)
-    right = (cx + radius * 0.34, cy + radius * 0.42)
-    mid = (cx, cy + radius * 0.12)
+    rad = math.radians(float(angle_deg or 0.0))
+    cos_a = math.cos(rad)
+    sin_a = math.sin(rad)
+
+    def rot(dx: float, dy: float) -> tuple[float, float]:
+        return (cx + dx * cos_a - dy * sin_a, cy + dx * sin_a + dy * cos_a)
+
+    tip = rot(0.0, -radius * 0.85)
+    bot = rot(0.0, radius * 0.72)
+    left = rot(-radius * 0.34, radius * 0.42)
+    right = rot(radius * 0.34, radius * 0.42)
+    mid = rot(0.0, radius * 0.12)
     # 左半实心，右半空心
     draw.polygon([tip, left, mid], fill=th["text"], outline=th["text"])
     draw.polygon([tip, right, mid], fill=(255, 255, 255), outline=th["text"])
     draw.line([mid, bot], fill=th["text"], width=max(2, S))
-    draw_centered_text(draw, cx, cy - radius - 16 * S, "N", font, th["text"], bold=not th["dark_bid"])
+    n_pos = rot(0.0, -(radius + 16 * S))
+    draw_centered_text(draw, n_pos[0], n_pos[1], "N", font, th["text"], bold=not th["dark_bid"])
 
 
 def draw_scale_bar(draw: ImageDraw.ImageDraw, x0: float, y0: float, px_per_m: float, th: dict, font, S: int) -> None:
@@ -277,6 +302,7 @@ def render_stage(
     dark_bid: bool = False,
     base_image: Path | None = None,
     clean_canvas_only: bool = False,
+    font_path: str | None = None,
 ) -> dict:
     """渲染单阶段施工总平面布置图；clean_canvas_only=True 时仅导出纯净场地图区供彩平图 AI 图生图。"""
     S = 2
@@ -285,6 +311,7 @@ def render_stage(
     stage = model["stages"][stage_key]
     stage_name = str(stage.get("name") or stage_key)
     use_bold = not dark_bid
+    north_angle_deg = float(validated.get("site", {}).get("north_angle_deg", 0.0) or 0.0)
 
     sw_m = float(validated["site"]["width_m"])
     sh_m = float(validated["site"]["height_m"])
@@ -316,13 +343,16 @@ def render_stage(
     img = Image.new("RGB", (W * S, H * S), th["bg"])
     draw = ImageDraw.Draw(img)
 
-    f_title = load_font(28 * S)
-    f_h2 = load_font(22 * S)
-    f_bldg = load_font(22 * S)
-    f_lbl = load_font(20 * S)
-    f_zone = load_font(19 * S)
-    f_small = load_font(18 * S)
-    f_info = load_font(20 * S)
+    resolved_font = find_songti_path(font_path)
+    f_title = load_font(28 * S, resolved_font)
+    f_h2 = load_font(22 * S, resolved_font)
+    f_bldg = load_font(22 * S, resolved_font)
+    f_lbl = load_font(20 * S, resolved_font)
+    f_zone = load_font(19 * S, resolved_font)
+    f_small = load_font(18 * S, resolved_font)
+    f_info = load_font(20 * S, resolved_font)
+    f_micro = load_font(13 * S, resolved_font)
+    f_pump = load_font(14 * S, resolved_font)
 
     px_per_m = px_per_m_1x * S
     sx0 = sx0_1x * S
@@ -376,10 +406,12 @@ def render_stage(
             draw.rectangle([rx0, map_y0 * S + 4 * S, rx1, (map_y0 + map_h) * S - 4 * S], fill=th["ext_road"], outline=th["road_edge"], width=max(1, S))
             draw_vertical_text((rx0 + rx1) / 2, sy0 + (sy1 - sy0) * 0.25, rlabel, f_small, th["text"], th["ext_road"])
 
-    # 场区红线底色 或 贴入已有招标总平底图
+    # 场区红线底色 或 贴入已有招标总平底图（显式指定的底图缺失则直接报错，绝不静默跳过）
     draw.rectangle([sx0, sy0, sx1, sy1], fill=th["site_bg"])
     bimg = base_image or (Path(model["base_image"]) if model.get("base_image") else None)
-    if bimg and bimg.is_file():
+    if bimg is not None:
+        if not bimg.is_file():
+            raise FileNotFoundError(f"指定的总平面底图文件不存在：{bimg}")
         paste_base_image(img, bimg, (int(sx0), int(sy0), int(sx1), int(sy1)), dark_bid=dark_bid, mask_rects=model.get("base_mask_rects"))
 
     # 1. 基坑/阶段开挖边线（基础阶段专属或阶段内定义）
@@ -471,7 +503,7 @@ def render_stage(
             draw_label_pill(draw, gx, gy + 24 * S, g.get("label", "主大门"), f_lbl, th["gate"], (255, 255, 255), border=th["gate"], bold=use_bold)
             if g.get("has_wash_bay"):
                 draw.rectangle([gx - 18 * S, gy - 28 * S, gx + 18 * S, gy - 10 * S], fill=(255, 255, 255), outline=th["gate"], width=2 * S)
-                draw_centered_text(draw, gx, gy - 19 * S, "洗车池", load_font(13 * S), th["gate"])
+                draw_centered_text(draw, gx, gy - 19 * S, "洗车池", f_micro, th["gate"])
         else:
             draw.rectangle([gx - 7 * S, gy - gw / 2, gx + 7 * S, gy + gw / 2], fill=(255, 255, 255), outline=th["gate"], width=3 * S)
             # 竖向大门标签置于门内侧左上方，绝不压东侧道路或溢出右边框
@@ -527,11 +559,11 @@ def render_stage(
                 legend_used.append(("pump", "混凝土泵车/地泵"))
             pr = 11 * S
             draw.ellipse([mx_px - pr, my_px - pr, mx_px + pr, my_px + pr], fill=(255, 255, 255), outline=th["pump"], width=3 * S)
-            draw_centered_text(draw, mx_px, my_px, "泵", load_font(14 * S), th["pump"], bold=use_bold)
+            draw_centered_text(draw, mx_px, my_px, "泵", f_pump, th["pump"], bold=use_bold)
             draw_label_pill(draw, mx_px, my_px + 24 * S, mlabel, f_small, th["pump"], (255, 255, 255), border=th["pump"])
 
-    # 8. 指北针（主图左上角清爽留白处，绝不压东侧市政道路或围挡）与比例尺（主图左下角）
-    draw_north_arrow(draw, (map_x0 + 42) * S, (map_y0 + 74) * S, 28 * S, th, f_h2, S)
+    # 8. 指北针（主图左上角清爽留白处，支持 north_angle_deg 真实旋转）与比例尺（主图左下角）
+    draw_north_arrow(draw, (map_x0 + 42) * S, (map_y0 + 74) * S, 28 * S, th, f_h2, S, angle_deg=north_angle_deg)
     draw_scale_bar(draw, (map_x0 + 26) * S, (map_y0 + map_h - 26) * S, px_per_m, th, f_small, S)
 
     # 9. 右侧独立规范图例栏
@@ -584,7 +616,7 @@ def render_stage(
         elif lkey == "pump":
             cx_s = (sym_x0 + sym_x1) / 2
             draw.ellipse([cx_s - 11 * S, iy - 11 * S, cx_s + 11 * S, iy + 11 * S], fill=(255, 255, 255), outline=th["pump"], width=2 * S)
-            draw_centered_text(draw, cx_s, iy, "泵", load_font(13 * S), th["pump"])
+            draw_centered_text(draw, cx_s, iy, "泵", f_micro, th["pump"])
 
         _, lh = text_size(draw, ltxt, f_lbl)
         draw_text_styled(draw, (txt_x, iy - lh / 2), ltxt, f_lbl, th["text"])
@@ -627,6 +659,9 @@ def render_stage(
         "stage_name": stage_name,
         "output": str(out_path),
         "map_box_1x": [map_x0, map_y0, map_x0 + map_w, map_y0 + map_h],
+        "site_box_1x": [sx0_1x, sy0_1x, sx0_1x + site_w_px, sy0_1x + site_h_px],
+        "px_per_m_1x": px_per_m_1x,
+        "north_angle_deg": north_angle_deg,
         "canvas_size_1x": [W, H],
     }
 
@@ -640,10 +675,19 @@ def main() -> int:
     ap.add_argument("--base-image", help="可选：招标文件/图纸提供的原平面布置图路径（PNG/JPG/PDF）")
     ap.add_argument("--stage", help="可选：仅渲染指定阶段 key（默认渲染全部阶段）")
     ap.add_argument("--clean-map-only", action="store_true", help="仅导出纯净场地图区 PNG（供明标彩平图 AI 图生图参考底图）")
+    ap.add_argument("--font", help="可选：显式指定中文字体路径（如 .ttf/.ttc），跨平台无宋体环境推荐传入")
+    ap.add_argument("--allow-errors", action="store_true", help="允许上游 layout_validated.json 存在校验错误时仍强制出图")
     ap.add_argument("--prefix", default="", help="输出文件名前缀")
     args = ap.parse_args()
 
-    validated = json.loads(Path(args.validated).read_text(encoding="utf-8"))
+    validated = json.loads(Path(args.validated).read_text(encoding="utf-8-sig"))
+    if validated.get("errors") and not args.allow_errors:
+        print("错误：上游 layout_validated.json 存在未修复的校验错误，已拒绝渲染：", file=sys.stderr)
+        for err in validated["errors"]:
+            print(f"  - {err}", file=sys.stderr)
+        print("请先修复 layout_model.json 并重跑 layout_engine.py，或显式传入 --allow-errors。", file=sys.stderr)
+        return 2
+
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     bimg = Path(args.base_image) if args.base_image else None
@@ -655,6 +699,9 @@ def main() -> int:
 
     meta_out = []
     for k in keys:
+        if k not in stages:
+            print(f"错误：未找到指定阶段 key `{k}`（可选：{', '.join(stages.keys())}）。", file=sys.stderr)
+            return 2
         sname = stages[k].get("name") or k
         suffix = "彩平底图参考" if args.clean_map_only else mode_tag
         fname = f"{prefix}{sname}施工总平面布置图（{suffix}）.png"
@@ -662,6 +709,7 @@ def main() -> int:
             validated, k, out_dir / fname,
             dark_bid=args.dark_bid, base_image=bimg,
             clean_canvas_only=args.clean_map_only,
+            font_path=args.font,
         )
         meta_out.append(res)
         print(f"→ {res['output']}")

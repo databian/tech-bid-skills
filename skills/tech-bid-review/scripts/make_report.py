@@ -17,6 +17,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 CHECKS = [
+    ("C0", "输入文件抽取完整性"),
     ("C1", "评标办法采分点与标题结构（一级、二级标题）"),
     ("C2", "过时工艺、禁限目录及规范规程"),
     ("C3", "工程概况、工程目标与招标文件一致性（含工期单位与防拔高）"),
@@ -220,13 +221,15 @@ def main():
     ap.add_argument("--date", default="")
     ap.add_argument("--dark-bid", action="store_true")
     args = ap.parse_args()
-    data = json.loads(Path(args.findings).read_text(encoding="utf-8"))
+    data = json.loads(Path(args.findings).read_text(encoding="utf-8-sig"))
     chart_data = None
     if args.chart_rate:
         cp = Path(args.chart_rate)
         if cp.is_file():
-            loaded = json.loads(cp.read_text(encoding="utf-8"))
+            loaded = json.loads(cp.read_text(encoding="utf-8-sig"))
             chart_data = loaded if isinstance(loaded, list) else [loaded]
+        else:
+            print(f"[警告] 指定的 --chart-rate 文件不存在，已跳过图表率渲染：{cp}", file=sys.stderr)
     meta = {"project": args.project, "bid": args.bid, "reviewer": args.reviewer,
             "date": args.date, "dark_bid": args.dark_bid}
     content = html_report(data, meta, chart_data) if args.html else md_report(data, meta, chart_data)

@@ -257,7 +257,8 @@ def extract_docx(path: Path) -> dict:
             if name in ("word/comments.xml", "word/footnotes.xml", "word/endnotes.xml"):
                 txt = _text_of_xml(z.read(name))
                 if txt:
-                    hidden.append({"part": name, "text": txt[:3000]})
+                    trunc = len(txt) > 15000
+                    hidden.append({"part": name, "text": txt[:15000], "truncated": trunc})
         media = [n for n in names if n.startswith("word/media/") and not n.endswith("/")]
         if "word/document.xml" not in names:
             return {"blocks": [], "meta": meta, "headers": headers, "footers": footers,
@@ -266,36 +267,48 @@ def extract_docx(path: Path) -> dict:
         body = root.find(f"{{{W_NS}}}body")
         p_idx = 0
         t_idx = 0
-        for child in body if body is not None else []:
-            tag = child.tag.split("}")[-1]
-            if tag == "p":
-                p_idx += 1
-                text = _p_text(child)
-                if not text:
-                    continue
-                style, level, num = _p_style_and_level(child, style_map)
-                if level is None:
-                    level = _infer_heading_level_from_text(text)
-                    if level is None and re.search(r"Heading|标题", style, re.I):
-                        level = 1
-                blocks.append({
-                    "idx": len(blocks), "loc": f"段落#{p_idx}", "type": "paragraph",
-                    "text": text, "style": style, "level": level, "numId": num,
-                    "bold": _p_has_bold(child),
-                })
-            elif tag == "tbl":
-                t_idx += 1
-                for r_i, tr in enumerate(child.findall(f"{{{W_NS}}}tr"), start=1):
-                    cells = []
-                    for tc in tr.findall(f"{{{W_NS}}}tc"):
-                        ctext = " ".join(_p_text(p) for p in tc.findall(f"{{{W_NS}}}p") if _p_text(p))
-                        cells.append(ctext)
-                    row = " | ".join(cells).strip()
-                    if row.strip(" |"):
-                        blocks.append({
-                            "idx": len(blocks), "loc": f"表{t_idx}-第{r_i}行", "type": "table_row",
-                            "text": row, "style": "", "level": None, "numId": None, "bold": False,
-                        })
+
+        def walk_container(container: ET.Element) -> None:
+            nonlocal p_idx, t_idx
+            for child in container:
+                tag = child.tag.split("}")[-1]
+                if tag == "p":
+                    p_idx += 1
+                    text = _p_text(child)
+                    if not text:
+                        continue
+                    style, level, num = _p_style_and_level(child, style_map)
+                    if level is None:
+                        level = _infer_heading_level_from_text(text)
+                        if level is None and re.search(r"Heading|标题", style, re.I):
+                            level = 1
+                    blocks.append({
+                        "idx": len(blocks), "loc": f"段落#{p_idx}", "type": "paragraph",
+                        "text": text, "style": style, "level": level, "numId": num,
+                        "bold": _p_has_bold(child),
+                    })
+                elif tag == "tbl":
+                    t_idx += 1
+                    cur_t = t_idx
+                    for r_i, tr in enumerate(child.findall(f"{{{W_NS}}}tr"), start=1):
+                        cells = []
+                        for tc in tr.findall(f"{{{W_NS}}}tc"):
+                            # 递归提取单元格内所有段落（含内容控件 w:sdt 与嵌套表）
+                            ctext = " ".join(_p_text(p) for p in tc.iter(f"{{{W_NS}}}p") if _p_text(p))
+                            cells.append(ctext)
+                        row = " | ".join(cells).strip()
+                        if row.strip(" |"):
+                            blocks.append({
+                                "idx": len(blocks), "loc": f"表{cur_t}-第{r_i}行", "type": "table_row",
+                                "text": row, "style": "", "level": None, "numId": None, "bold": False,
+                            })
+                elif tag == "sdt":
+                    sdt_c = child.find(f"{{{W_NS}}}sdtContent")
+                    if sdt_c is not None:
+                        walk_container(sdt_c)
+
+        if body is not None:
+            walk_container(body)
     return {"blocks": blocks, "meta": meta, "headers": headers, "footers": footers,
             "hidden": hidden, "images": len(media), "tables": t_idx}
 
@@ -304,7 +317,10 @@ def extract_pdf(path: Path) -> dict:
     blocks, meta = [], {}
     images = 0
     try:
-        import pymupdf  # type: ignore
+        try:
+            import fitz as pymupdf  # type: ignore
+        except ImportError:
+            import pymupdf  # type: ignore
         doc = pymupdf.open(str(path))
         meta = {k: str(v) for k, v in (doc.metadata or {}).items() if v}
         for i, page in enumerate(doc, start=1):
@@ -362,13 +378,15 @@ def extract_xlsx(path: Path) -> dict:
                 continue
             sname = sh.get("name", "Sheet")
             target = rels.get(sh.get(f"{{{R_NS}}}id", ""), "")
-            spath = target.lstrip("/") if target.startswith("xl/") else "xl/" + target.lstrip("/")
+            tclean = target.lstrip("/")
+            spath = tclean if tclean.startswith("xl/") else "xl/" + tclean
             if spath not in names:
                 continue
             sroot = ET.fromstring(z.read(spath))
-            for r_i, row in enumerate(sroot.iter()):
+            for r_i, row in enumerate(sroot.iter(), start=1):
                 if row.tag.split("}")[-1] != "row":
                     continue
+                row_num = row.get("r") or str(r_i)
                 cells = []
                 for c in row:
                     if c.tag.split("}")[-1] != "c":
@@ -387,7 +405,7 @@ def extract_xlsx(path: Path) -> dict:
                     cells.append(val.strip())
                 line = " | ".join(cells).strip(" |")
                 if line:
-                    blocks.append({"idx": len(blocks), "loc": f"{sname}!第{r_i}行", "type": "table_row",
+                    blocks.append({"idx": len(blocks), "loc": f"{sname}!第{row_num}行", "type": "table_row",
                                    "text": line, "style": "", "level": None, "numId": None, "bold": False})
     return {"blocks": blocks, "meta": meta, "headers": [], "footers": [], "hidden": [],
             "images": 0, "tables": 0}

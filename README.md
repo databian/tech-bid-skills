@@ -40,7 +40,7 @@ flowchart LR
 
 ### 方式 1：一行命令一键安装（推荐，支持 Claude Code / Codex / Cursor / Antigravity / Windsurf 等）
 
-已发布至 GitHub 公开仓库 [`databian/tech-bid-skills`](https://github.com/databian/tech-bid-skills)，运行以下命令即可一键安装：
+已发布至 GitHub 公开仓库 [`databian/tech-bid-skills`](https://github.com/databian/tech-bid-skills)，运行以下命令即可一键安装（需本机 Node.js ≥ 22.20；若 Node 版本偏低或离线环境，请改用方式 2/3）：
 
 ```bash
 npx skills add databian/tech-bid-skills
@@ -64,17 +64,25 @@ npx skills add databian/tech-bid-skills
 
 ---
 
-## 三、运行环境要求
+## 三、运行环境与跨平台说明
 
-- **Python 3.9+**
-- 核心 Word 与高清工程出图（横道图、双代号时标网络图、三阶段平面布置图）仅依赖 `lxml` 与 `Pillow`（其余解析与审标脚本使用 Python 标准库）；
-- 可选安装 `openpyxl`（导出进度计划表与临时用地面积表 `.xlsx`）及 `pymupdf`（直接审阅 PDF 招标文件/技术标、统计 PDF 图表率、将 PDF 总平底图转 PNG）：
+- **Python 3.9+**（Windows / macOS / Linux 通用；全部脚本统一 `utf-8-sig` 读写，兼容带 BOM 文件）
+- **核心必装依赖**：`lxml` 与 `Pillow`（支撑 Word XML 排版合成、暗标审计与 300 DPI 工程进度/总平出图）；
+- **可选扩展依赖**：
+  - `openpyxl`：导出进度计划表与临时用地面积表 `.xlsx`；
+  - `pymupdf`（推荐，兼容 `pdfplumber` / `pypdf` 或系统 `pdftotext`）：直接抽取/审阅 PDF 招标文件与技术标、统计 PDF 图表率、将 PDF 总平底图转 PNG。
 
 ```bash
 pip install lxml pillow
 # 可选：导出 Excel 计划/临建表 & 解析 PDF 招标文件/底图
 pip install openpyxl pymupdf
 ```
+
+- **中文字体要求（跨平台出图）**：`render_schedule.py`、`render_layout.py`、`compose_color_plan.py` 会自动探测 Windows/macOS/Linux 常见宋体与 Noto CJK 字体；若在精简 Linux 容器中缺少中文字体，脚本会明确提示而非静默乱码，可安装 `fonts-noto-cjk` 或通过 `--font /path/to/songti.ttf` 指定字体。
+- **Windows 专属能力与 macOS/Linux 降级**：
+  - 老格式 `.doc` 自动转 `.docx`（`extract_bid_info.py`）与 Word 实页数/空白页扫描（`audit_bid_docx.py --word-com`）依赖 Windows 本机 Word/WPS COM；
+  - macOS / Linux 用户请先使用 LibreOffice（`soffice --headless --convert-to docx`）或手动另存为 `.docx`，排版审计自动执行纯 XML 层校验（零空格、零空行、零 Tab、黑白图、1–7 级编号与身份元数据）。
+- **无特定宿主工具自动降级**：`tech-bid-flow` / `tech-bid-layout` 在不支持并发工作流、`/compact`、内置生图模型或 `agent-cast` 的 Agent 宿主中，均已提供串行分章、原生 `OPENAI_API_KEY` 直连或高清彩色工程图降级方案，开箱可跑。
 
 ---
 

@@ -19,6 +19,12 @@
   "tasks": [
     {"id": "T01", "name": "施工准备", "phase": "准备阶段", "duration": 15, "predecessors": []},
     {"id": "T02", "name": "土方与基坑支护", "phase": "基础阶段", "duration": 30, "predecessors": ["T01"]},
+    {"id": "T03", "name": "基础及地下室结构", "phase": "基础阶段", "duration": 45, "predecessors": ["T02"]},
+    {"id": "T04", "name": "主体结构施工", "phase": "主体阶段", "duration": 100, "predecessors": ["T03"]},
+    {"id": "T05", "name": "二次结构与砌体工程", "phase": "装饰阶段", "duration": 45, "predecessors": ["T04"]},
+    {"id": "T06", "name": "室内外装饰装修工程", "phase": "装饰阶段", "duration": 90, "predecessors": ["T05"]},
+    {"id": "T07", "name": "给排水与暖通安装", "phase": "机电安装", "duration": 75, "predecessors": ["T04"]},
+    {"id": "T08", "name": "建筑电气与消防安装", "phase": "机电安装", "duration": 80, "predecessors": ["T04"]},
     {"id": "T09", "name": "联合调试", "phase": "收尾阶段", "duration": 15, "predecessors": ["T06", "T07", "T08"]},
     {"id": "T10", "name": "工程预验收", "phase": "收尾阶段", "duration": 10, "predecessors": ["T09"]},
     {"id": "T11", "name": "工程验收", "phase": "收尾阶段", "duration": 10, "predecessors": ["T10"]}

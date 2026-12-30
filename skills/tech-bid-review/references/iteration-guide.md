@@ -19,7 +19,7 @@
 1. 主动询问：“本次审核有无误报、漏报，或本单位/本地区新增的禁限工艺与暗标要求？”
 2. 将确认后的变更写入对应文件；**禁止凭猜测入库**，新政策须核实官方来源（住建部公告、国家标准全文公开系统、招标文件原文）。
 3. 递增 `assets/rules.json` 的 `version` 和 `updated`，在 `CHANGELOG.md` 顶部追加条目（日期、版本、变更类型、具体内容、脱敏案例）。
-4. 复跑一次 `python scripts/scan_bid.py` 验证规则 JSON 语法和扫描结果无异常。
+4. 复跑一次扫描验证规则 JSON 语法和扫描结果无异常：`python scripts/scan_bid.py --bid "<测试标书.docx>" --out "<临时目录>/findings.json"`。
 5. 同步更新至团队仓库或开源技能包，确保全组规则版本一致。
 
 ## 三、规则条目格式（追加到 `banned_technologies`）

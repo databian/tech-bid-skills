@@ -50,21 +50,27 @@ def load_holidays(path: Path | None = None) -> tuple[set[str], list[dict]]:
     p = path or DEFAULT_HOLIDAYS
     if not p.is_file():
         return set(), []
-    data = json.loads(p.read_text(encoding="utf-8"))
+    data = json.loads(p.read_text(encoding="utf-8-sig"))
     return set(data.get("holidays", [])), list(data.get("spring_festival_windows", []))
 
 
-def compute_start_date(model: dict, holidays: set[str]) -> tuple[dt.date, str]:
+def compute_start_date(model: dict, holidays: set[str]) -> tuple[dt.date, str, list[str]]:
     """根据招标要求确定开工日期；无明确要求时按开标日后推约15天并避开节假日与周末。"""
+    extra_warnings: list[str] = []
     if model.get("start_date"):
         d = parse_date(model["start_date"])
-        return d, f"按招标文件明确开工日期锁定（{d.isoformat()}）"
+        return d, f"按招标文件明确开工日期锁定（{d.isoformat()}）", extra_warnings
     bid_open = model.get("bid_open_date")
     if not bid_open:
         raise ValueError("schedule_model.json 必须提供 start_date 或 bid_open_date。")
     offset = int(model.get("start_offset_days", 15))
     avoid = bool(model.get("avoid_holidays", True))
     base = parse_date(bid_open) + dt.timedelta(days=offset)
+    covered_years = {int(h[:4]) for h in holidays if len(h) >= 4 and h[:4].isdigit()}
+    if avoid and covered_years and base.year not in covered_years:
+        extra_warnings.append(
+            f"节假日表仅覆盖 {min(covered_years)}–{max(covered_years)} 年，当前推算年份 {base.year} 超出覆盖范围，仅按周末顺延（建议补充对应年份节假日表）。"
+        )
     cur = base
     skipped = []
     if avoid:
@@ -76,7 +82,7 @@ def compute_start_date(model: dict, holidays: set[str]) -> tuple[dt.date, str]:
         note = f"招标未明确开工日，按开标日({bid_open})+{offset}天推算至{base.isoformat()}，顺延避开{'、'.join(skipped[:5])}，定为 {cur.isoformat()}"
     else:
         note = f"招标未明确开工日，按开标日({bid_open})+{offset}天确定为 {cur.isoformat()}（非节假日/周末）"
-    return cur, note
+    return cur, note, extra_warnings
 
 
 def detect_seasons(start: dt.date, end: dt.date, spring_windows: list[dict], model: dict) -> list[dict]:
@@ -204,7 +210,7 @@ def is_descendant(start_id: str, target_id: str, succ_map: dict[str, list[str]])
 
 def compute_schedule(model: dict, auto_close: bool = False, holidays_path: Path | None = None) -> dict:
     holidays, spring_windows = load_holidays(holidays_path)
-    planned_start, start_note = compute_start_date(model, holidays)
+    planned_start, start_note, start_warnings = compute_start_date(model, holidays)
 
     raw_tasks = model.get("tasks") or []
     if not raw_tasks:
@@ -240,7 +246,7 @@ def compute_schedule(model: dict, auto_close: bool = False, holidays_path: Path 
         for p in t["predecessors"]:
             succ_map[p].append(t["id"])
 
-    warnings: list[str] = []
+    warnings: list[str] = list(start_warnings)
     errors: list[str] = []
     auto_closed_links: list[dict] = []
 
@@ -342,12 +348,16 @@ def compute_schedule(model: dict, auto_close: bool = False, holidays_path: Path 
             cur = next_cands[0]
             main_critical_path.append(cur)
 
-    # 6. 核对招标总工期与强制里程碑
+    # 6. 核对招标总工期与强制里程碑（同时提供 target_day 与 target_date 时双向校核）
     tender_duration = model.get("tender_duration")
     duration_unit = str(model.get("duration_unit") or "日历天").strip()
-    if tender_duration is not None:
+    if tender_duration is None or str(tender_duration).strip() == "":
+        errors.append("缺少必填字段 tender_duration（招标文件总工期），请补充后重算。")
+    else:
         td = int(tender_duration)
-        if total_duration != td:
+        if td <= 0:
+            errors.append(f"tender_duration 必须为正整数（当前：{tender_duration}）。")
+        elif total_duration != td:
             errors.append(
                 f"计算总工期（{total_duration}{duration_unit}）与招标文件总工期（{td}{duration_unit}）不一致，差值 {total_duration - td:+d} {duration_unit}！请调整关键线路工序持续时间。"
             )
@@ -364,27 +374,29 @@ def compute_schedule(model: dict, auto_close: bool = False, holidays_path: Path 
         actual_day = ef[tid]
         actual_date = planned_start + dt.timedelta(days=actual_day - 1)
         ok = True
-        detail = ""
-        if tday is not None:
+        details = []
+        if tday is not None and str(tday).strip() != "":
             tday_int = int(tday)
             if actual_day > tday_int:
                 ok = False
-                detail = f"计划第{actual_day}{duration_unit}完成，超出招标节点第{tday_int}{duration_unit}"
-                errors.append(f"里程碑「{mname}」超期：{detail}")
+                dmsg = f"计划第{actual_day}{duration_unit}完成，超出招标节点第{tday_int}{duration_unit}"
+                details.append(dmsg)
+                errors.append(f"里程碑「{mname}」天数超期：{dmsg}")
             else:
-                detail = f"计划第{actual_day}{duration_unit}完成（满足≤第{tday_int}{duration_unit}）"
-        elif tdate:
+                details.append(f"第{actual_day}{duration_unit}完成（≤第{tday_int}{duration_unit}）")
+        if tdate:
             td_obj = parse_date(tdate)
             if actual_date > td_obj:
                 ok = False
-                detail = f"计划{actual_date.isoformat()}完成，晚于招标节点{td_obj.isoformat()}"
-                errors.append(f"里程碑「{mname}」超期：{detail}")
+                dmsg = f"计划{actual_date.isoformat()}完成，晚于招标节点{td_obj.isoformat()}"
+                details.append(dmsg)
+                errors.append(f"里程碑「{mname}」日期超期：{dmsg}")
             else:
-                detail = f"计划{actual_date.isoformat()}完成（满足≤{td_obj.isoformat()}）"
+                details.append(f"{actual_date.isoformat()}完成（≤{td_obj.isoformat()}）")
         milestone_results.append({
             "name": mname, "task_id": tid, "task_name": tasks_by_id[tid]["name"],
             "actual_day": actual_day, "actual_date": actual_date.isoformat(),
-            "ok": ok, "detail": detail,
+            "ok": ok, "detail": "；".join(details) if details else f"第{actual_day}{duration_unit}（{actual_date.isoformat()}）",
         })
 
     # 7. 组装完整工作记录
@@ -562,7 +574,7 @@ def main() -> int:
     ap.add_argument("--strict", action="store_true", help="存在错误时返回非 0 退出码")
     args = ap.parse_args()
 
-    model = json.loads(Path(args.model).read_text(encoding="utf-8"))
+    model = json.loads(Path(args.model).read_text(encoding="utf-8-sig"))
     computed = compute_schedule(
         model,
         auto_close=args.auto_close,

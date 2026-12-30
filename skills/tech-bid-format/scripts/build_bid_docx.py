@@ -36,7 +36,10 @@ TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{0,}:?\s*$")
 PAGEBREAK_COMMENT_RE = re.compile(r"^<!--\s*pagebreak\s*-->$", re.IGNORECASE)
 BR_SPLIT_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
 
-DEFAULT_TEMPLATE_REL = os.path.abspath(
+_LOCAL_TPL = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "resources", "default-template.docx")
+)
+_OUTLINE_TPL = os.path.abspath(
     os.path.join(
         os.path.dirname(__file__),
         "..",
@@ -46,6 +49,7 @@ DEFAULT_TEMPLATE_REL = os.path.abspath(
         "default-template.docx",
     )
 )
+DEFAULT_TEMPLATE_REL = _LOCAL_TPL if os.path.exists(_LOCAL_TPL) else _OUTLINE_TPL
 
 PRESETS = {
     "strict-dark": {
@@ -647,7 +651,7 @@ def load_effective_config(args):
         cfg = dict(PRESETS[args.preset])
         cfg["levels"] = [dict(x) for x in PRESETS[args.preset]["levels"]]
         if args.config:
-            with open(args.config, "r", encoding="utf-8") as f:
+            with open(args.config, "r", encoding="utf-8-sig") as f:
                 user_cfg = json.load(f)
             for k, v in user_cfg.items():
                 cfg[k] = v
@@ -694,7 +698,9 @@ def build_docx(args):
     input_files = resolve_input_files(args.chapters_dir, args.input_md)
     tpl_path = args.template or DEFAULT_TEMPLATE_REL
     if not os.path.exists(tpl_path):
-        raise FileNotFoundError(f"找不到 Word 模板文件：{tpl_path}")
+        raise FileNotFoundError(f"找不到 Word 模板文件：{tpl_path}（请通过 --template 显式指定模板）")
+    if os.path.abspath(tpl_path).lower() == os.path.abspath(args.output).lower():
+        raise ValueError("输出路径不能与输入模板路径相同，以免破坏原模板文件。")
 
     with zipfile.ZipFile(tpl_path, "r") as zin:
         names = set(zin.namelist())
@@ -734,8 +740,30 @@ def build_docx(args):
             if child is not sect_pr:
                 body.remove(child)
 
-        # 配置暗标页面与删除页眉页脚
+        # 配置暗标页面与彻底清除页眉页脚、批注、WPS custom.xml 及 customXml 审查记录
         skip_zip_entries = set()
+        root_rels_bytes = None
+        need_scrub = bool(cfg.get("scrub_metadata")) or args.mode == "dark-bid"
+        if need_scrub:
+            for zn in names:
+                if zn.startswith("customXml/") or zn == "docProps/custom.xml" or zn.startswith("word/comments"):
+                    skip_zip_entries.add(zn)
+            for rel in list(rels_root.findall(f"{{{REL_NS}}}Relationship")):
+                rt = (rel.get("Target", "") + " " + rel.get("Type", "")).lower()
+                if "customxml" in rt or "comments" in rt:
+                    rels_root.remove(rel)
+            for ov in list(ct_root.findall(f"{{{CT_NS}}}Override")):
+                pn = ov.get("PartName", "")
+                if pn.startswith("/customXml/") or pn == "/docProps/custom.xml" or pn.startswith("/word/comments"):
+                    ct_root.remove(ov)
+            if "_rels/.rels" in names:
+                rr = etree.fromstring(zin.read("_rels/.rels"))
+                for rel in list(rr.findall(f"{{{REL_NS}}}Relationship")):
+                    rt = (rel.get("Target", "") + " " + rel.get("Type", "")).lower()
+                    if "custom.xml" in rt or "custom-properties" in rt or "customxml" in rt:
+                        rr.remove(rel)
+                root_rels_bytes = etree.tostring(rr, xml_declaration=True, encoding="UTF-8", standalone="yes")
+
         if args.mode == "dark-bid":
             if sect_pr is None:
                 sect_pr = etree.SubElement(body, w("sectPr"))
@@ -769,17 +797,48 @@ def build_docx(args):
                     ):
                         skip_zip_entries.add(zn)
 
+        # template 模式优先从模板实际 sectPr 读取页面尺寸与页边距，不硬套 A4
+        eff_pw = cfg["page_width_cm"]
+        eff_ph = cfg["page_height_cm"]
+        eff_ml = cfg["margin_left_cm"]
+        eff_mr = cfg["margin_right_cm"]
+        eff_mt = cfg["margin_top_cm"]
+        eff_mb = cfg["margin_bottom_cm"]
+        if args.mode == "template" and sect_pr is not None:
+            ps_el = sect_pr.find("./w:pgSz", NS)
+            pm_el = sect_pr.find("./w:pgMar", NS)
+            if ps_el is not None:
+                if (ps_el.get(w("w")) or "").isdigit():
+                    eff_pw = int(ps_el.get(w("w"))) / 566.929
+                if (ps_el.get(w("h")) or "").isdigit():
+                    eff_ph = int(ps_el.get(w("h"))) / 566.929
+            if pm_el is not None:
+                if (pm_el.get(w("left")) or "").isdigit():
+                    eff_ml = int(pm_el.get(w("left"))) / 566.929
+                if (pm_el.get(w("right")) or "").isdigit():
+                    eff_mr = int(pm_el.get(w("right"))) / 566.929
+                if (pm_el.get(w("top")) or "").isdigit():
+                    eff_mt = int(pm_el.get(w("top"))) / 566.929
+                if (pm_el.get(w("bottom")) or "").isdigit():
+                    eff_mb = int(pm_el.get(w("bottom"))) / 566.929
+
         # 确定可用图文版心尺寸
-        avail_w_cm = max(8.0, cfg["page_width_cm"] - cfg["margin_left_cm"] - cfg["margin_right_cm"] - 1.5)
-        avail_h_cm = max(10.0, cfg["page_height_cm"] - cfg["margin_top_cm"] - cfg["margin_bottom_cm"] - 3.5)
+        avail_w_cm = max(8.0, eff_pw - eff_ml - eff_mr - 1.5)
+        avail_h_cm = max(10.0, eff_ph - eff_mt - eff_mb - 3.5)
         max_cx = cm_to_emu(avail_w_cm)
         max_cy = cm_to_emu(avail_h_cm)
-        table_w_dxa = min(9800, max(7200, cm_to_dxa(cfg["page_width_cm"] - cfg["margin_left_cm"] - cfg["margin_right_cm"])))
+        table_w_dxa = min(11000, max(7200, cm_to_dxa(eff_pw - eff_ml - eff_mr)))
 
         existing_rids = {rel.get("Id") for rel in rels_root.findall(f"{{{REL_NS}}}Relationship")}
         rid_counter = 10
         media_files = {}
-        img_counter = 0
+        existing_img_nums = [
+            int(m.group(1))
+            for zn in names
+            for m in [re.match(r"^word/media/image(\d+)\.", zn, re.I)]
+            if m
+        ]
+        img_counter = max(existing_img_nums, default=0)
         registered_exts = {
             el.get("Extension", "").lower() for el in ct_root.findall(f"{{{CT_NS}}}Default")
         }
@@ -795,7 +854,7 @@ def build_docx(args):
 
         for fpath in input_files:
             base_dir = os.path.dirname(os.path.abspath(fpath))
-            with open(fpath, "r", encoding="utf-8") as f:
+            with open(fpath, "r", encoding="utf-8-sig") as f:
                 lines = f.read().splitlines()
 
             i = 0
@@ -935,31 +994,42 @@ def build_docx(args):
         out_dir = os.path.dirname(os.path.abspath(args.output))
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
+        tmp_out = args.output + ".tmp_build"
+        try:
+            with zipfile.ZipFile(tmp_out, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                for item in zin.infolist():
+                    fn_zip = item.filename
+                    if fn_zip in skip_zip_entries:
+                        continue
+                    if fn_zip == "word/document.xml":
+                        zout.writestr(item, new_doc_bytes)
+                    elif fn_zip == "word/styles.xml" and styles_bytes is not None:
+                        zout.writestr(item, styles_bytes)
+                    elif fn_zip == "word/numbering.xml" and numbering_bytes is not None:
+                        zout.writestr(item, numbering_bytes)
+                    elif fn_zip == "word/_rels/document.xml.rels":
+                        zout.writestr(item, new_rels_bytes)
+                    elif fn_zip == "_rels/.rels" and root_rels_bytes is not None:
+                        zout.writestr(item, root_rels_bytes)
+                    elif fn_zip == "[Content_Types].xml":
+                        zout.writestr(item, new_ct_bytes)
+                    elif fn_zip == "docProps/core.xml" and core_bytes is not None:
+                        zout.writestr(item, core_bytes)
+                    elif fn_zip == "docProps/app.xml" and app_bytes is not None:
+                        zout.writestr(item, app_bytes)
+                    else:
+                        zout.writestr(item, zin.read(fn_zip))
 
-        with zipfile.ZipFile(args.output, "w", compression=zipfile.ZIP_DEFLATED) as zout:
-            for item in zin.infolist():
-                fn_zip = item.filename
-                if fn_zip in skip_zip_entries:
-                    continue
-                if fn_zip == "word/document.xml":
-                    zout.writestr(item, new_doc_bytes)
-                elif fn_zip == "word/styles.xml" and styles_bytes is not None:
-                    zout.writestr(item, styles_bytes)
-                elif fn_zip == "word/numbering.xml" and numbering_bytes is not None:
-                    zout.writestr(item, numbering_bytes)
-                elif fn_zip == "word/_rels/document.xml.rels":
-                    zout.writestr(item, new_rels_bytes)
-                elif fn_zip == "[Content_Types].xml":
-                    zout.writestr(item, new_ct_bytes)
-                elif fn_zip == "docProps/core.xml" and core_bytes is not None:
-                    zout.writestr(item, core_bytes)
-                elif fn_zip == "docProps/app.xml" and app_bytes is not None:
-                    zout.writestr(item, app_bytes)
-                else:
-                    zout.writestr(item, zin.read(fn_zip))
-
-            for mzip, mbytes in media_files.items():
-                zout.writestr(mzip, mbytes)
+                for mzip, mbytes in media_files.items():
+                    zout.writestr(mzip, mbytes)
+            os.replace(tmp_out, args.output)
+        except Exception:
+            if os.path.exists(tmp_out):
+                try:
+                    os.remove(tmp_out)
+                except OSError:
+                    pass
+            raise
 
     print(f"BUILT_DOCX: {args.output}")
     print(f"MODE: {args.mode} | PRESET: {args.preset if args.mode == 'dark-bid' else 'template-native'}")

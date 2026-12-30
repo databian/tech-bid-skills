@@ -151,9 +151,30 @@ def run_xml_audit(docx_path, args):
                     for el in app_root.xpath(f".//*[local-name()='{tag}']"):
                         if (el.text or "").strip():
                             meta_dirty.append(f"app:{tag}={el.text.strip()}")
+            if "docProps/custom.xml" in names:
+                found_prop = False
+                try:
+                    cust_root = etree.fromstring(z.read("docProps/custom.xml"))
+                    for prop in cust_root:
+                        pname = (prop.get("name") or "").strip()
+                        pval = "".join(prop.itertext()).strip()
+                        if pname or pval:
+                            meta_dirty.append(f"custom:{pname or 'unknown'}={pval[:40]}")
+                            found_prop = True
+                except Exception:
+                    pass
+                if not found_prop:
+                    meta_dirty.append("custom:docProps/custom.xml存在")
+            custom_xml_parts = [n for n in names if n.startswith("customXml/") and n.endswith(".xml")]
+            for cxn in custom_xml_parts:
+                meta_dirty.append(f"customXml:{cxn}")
 
-            # 统计样式+正文内的加粗/斜体/下划线/非黑颜色（仅检查正被使用的样式及 document.xml 本体）
+            # 统计样式+正文内的加粗/斜体/下划线/非黑颜色（覆盖顶层与表格内所有段落引用样式）
             used_sids = set(report["style_counts"].keys()) - {"(none)"}
+            for ps in doc_root.xpath(".//w:tbl//w:p/w:pPr/w:pStyle", namespaces=NS):
+                sv = ps.get(w("val"))
+                if sv:
+                    used_sids.add(sv)
             format_violations = []
             for st in styles_root.findall("./w:style", NS):
                 sid = st.get(w("styleId"))
@@ -176,11 +197,35 @@ def run_xml_audit(docx_path, args):
                 if val not in ("000000", "AUTO"):
                     format_violations.append(f"doc:color={val}")
 
+            tab_count = len(doc_root.xpath(".//w:body//w:tab", namespaces=NS))
             space_hits = 0
             if args.expect_spaces_zero:
                 for t_el in doc_root.xpath(".//w:body//w:t", namespaces=NS):
                     if re.search(r"[ \t\u3000\xa0]", t_el.text or ""):
                         space_hits += 1
+
+            # 暗标插图色彩检测（检测 word/media/* 是否存在彩色像素）
+            color_images = []
+            image_check_note = "已检查"
+            media_imgs = [n for n in names if n.startswith("word/media/") and not n.endswith("/")]
+            if media_imgs:
+                try:
+                    import io as _io
+                    from PIL import Image as _PILImage
+                    for mn in media_imgs:
+                        if os.path.splitext(mn)[1].lower() not in (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff"):
+                            continue
+                        with _PILImage.open(_io.BytesIO(z.read(mn))) as im:
+                            if im.mode in ("1", "L"):
+                                continue
+                            rgb = im.convert("RGB")
+                            rgb.thumbnail((400, 400))
+                            if any(r != g or g != b for r, g, b in rgb.getdata()):
+                                color_images.append(mn)
+                except ImportError:
+                    image_check_note = "未安装 Pillow，未检查插图色彩"
+                except Exception as _ie:
+                    image_check_note = f"插图色彩检查异常：{_ie}"
 
             report["dark_bid"] = {
                 "header_footer_parts": hdr_ftr_parts,
@@ -190,7 +235,10 @@ def run_xml_audit(docx_path, args):
                 "metadata_dirty": meta_dirty,
                 "format_violations": format_violations[:30],
                 "format_violations_total": len(format_violations),
+                "tab_count": tab_count,
                 "space_hits": space_hits if args.expect_spaces_zero else None,
+                "color_images": color_images,
+                "image_check_note": image_check_note,
             }
 
     return report
@@ -354,6 +402,7 @@ def run_word_com_audit(docx_path, blank_threshold, sample_keywords):
             text=True,
             encoding="utf-8",
             errors="replace",
+            timeout=180,
         )
         if proc.returncode != 0:
             raise RuntimeError(f"Word COM 执行失败 (exit={proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}")
@@ -414,9 +463,11 @@ def render_markdown_report(xml_res, com_res, blank_threshold):
             "### 暗标红线核查",
             f"- 页眉/页脚 XML 部件：`{len(db['header_footer_parts'])}` 个，节引用数：`{db['header_footer_refs']}`",
             f"- 修订痕迹（`ins`/`del`）：`{db['revisions_count']}`，批注文件存在：`{db['comments_part_exists']}`",
-            f"- 文档属性残留（作者/公司）：`{db['metadata_dirty']}`",
+            f"- 文档属性/WPS自定义属性/审查历史残留：`{db['metadata_dirty']}`",
             f"- 加粗/斜体/下划线/非黑违规总数：`{db['format_violations_total']}` {db['format_violations'] if db['format_violations'] else ''}",
+            f"- 制表符 `<w:tab/>` 命中数：`{db['tab_count']}`",
             f"- 全文空格命中段落/Run 数：`{db['space_hits'] if db['space_hits'] is not None else '未开启零空格检查'}`",
+            f"- 彩色插图检出数：`{len(db['color_images'])}` {db['color_images'] if db['color_images'] else ''}（{db['image_check_note']}）",
         ])
 
     if com_res is not None:
@@ -461,6 +512,7 @@ def main():
     parser.add_argument("--word-com", action="store_true", help="调用 Windows MS Word COM 真机检查总页数与空白页")
     parser.add_argument("--blank-threshold", type=float, default=0.333, help="空白页预警比例阈值（默认 0.333 即 1/3）")
     parser.add_argument("--sample-keywords", default="", help="逗号分隔的关键字，用于抽检 Word 实际样式与编号")
+    parser.add_argument("--strict", action="store_true", help="存在高危暗标或结构违规时返回非 0 退出码")
     parser.add_argument("-o", "--output", default=None, help="输出 Markdown 排版校验报告路径")
     args = parser.parse_args()
 
@@ -481,6 +533,24 @@ def main():
         print(f"REPORT_SAVED: {args.output}")
 
     print(md)
+    if args.strict:
+        failed = bool(xml_res["undefined_styles"] or xml_res["empty_non_drawing_paras"])
+        db = xml_res.get("dark_bid") or {}
+        if db:
+            if (
+                db["header_footer_parts"]
+                or db["header_footer_refs"]
+                or db["revisions_count"]
+                or db["comments_part_exists"]
+                or db["metadata_dirty"]
+                or db["format_violations_total"]
+                or db["tab_count"]
+                or (db["space_hits"] or 0) > 0
+                or db["color_images"]
+            ):
+                failed = True
+        if failed:
+            sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -55,8 +55,32 @@ def validate_and_analyze(model: dict) -> dict:
 
     if not gates:
         errors.append("缺少必含要素：大门（gates 不能为空）。")
+    else:
+        for idx, g in enumerate(gates, 1):
+            try:
+                float(g["x"])
+                float(g["y"])
+            except Exception:
+                errors.append(f"大门 gates[{idx}] 缺少有效数值坐标 x/y。")
+
     if not roads:
         errors.append("缺少必含要素：场内道路（roads 不能为空）。")
+    else:
+        for idx, r in enumerate(roads, 1):
+            pts = r.get("points") if isinstance(r, dict) else None
+            if not isinstance(pts, list) or len(pts) < 2:
+                errors.append(f"场内道路 roads[{idx}] 缺少有效的 points 折线坐标（至少需 2 个点）。")
+            else:
+                for pidx, pt in enumerate(pts, 1):
+                    if not isinstance(pt, (list, tuple)) or len(pt) < 2:
+                        errors.append(f"场内道路 roads[{idx}].points[{pidx}] 坐标格式无效，应为 [x, y]。")
+                    else:
+                        try:
+                            float(pt[0])
+                            float(pt[1])
+                        except Exception:
+                            errors.append(f"场内道路 roads[{idx}].points[{pidx}] 必须为有效数值。")
+
     if fence is False:
         errors.append("缺少必含要素：封闭围挡（fence 不可关闭）。")
     if model.get("show_north_arrow", True) is False:
@@ -65,9 +89,22 @@ def validate_and_analyze(model: dict) -> dict:
         errors.append("缺少必含要素：图例（show_legend 不可关闭）。")
     if not stages:
         errors.append("stages 不能为空，房建项目应至少包含 foundation / structure / decoration 三阶段。")
+    elif project_type == "building":
+        missing_stages = [k for k in ("foundation", "structure", "decoration") if k not in stages]
+        if missing_stages:
+            errors.append(f"房建项目缺少标准施工阶段：{', '.join(missing_stages)}（应齐全 foundation / structure / decoration）。")
+
+    for idx, b in enumerate(buildings, 1):
+        try:
+            float(b["x"])
+            float(b["y"])
+            if float(b["w"]) <= 0 or float(b["h"]) <= 0:
+                errors.append(f"建筑物 buildings[{idx}] 尺寸 w/h 必须大于 0。")
+        except Exception:
+            errors.append(f"建筑物 buildings[{idx}] 缺少有效数值字段 x/y/w/h。")
 
     # 2. 道路宽度校核（消防车道 ≥ 4.0m）
-    min_road_w = min((float(r.get("width_m", 4.0)) for r in roads), default=0.0)
+    min_road_w = min((float(r.get("width_m", 4.0)) for r in roads if isinstance(r, dict)), default=0.0)
     if roads and min_road_w < 4.0:
         warnings.append(f"检测到场内道路最小宽度为 {min_road_w:.1f}m，小于消防车道 4.0m 规范底线，建议加宽至 ≥4.0m（主干道建议 6.0m）。")
 
@@ -86,12 +123,22 @@ def validate_and_analyze(model: dict) -> dict:
         else:
             warnings.append(f"阶段「{sname}」未配置大型施工机械。")
 
+        for midx, m in enumerate(machines, 1):
+            try:
+                float(m["x"])
+                float(m["y"])
+            except Exception:
+                errors.append(f"阶段「{sname}」机械 machines[{midx}] 缺少有效数值坐标 x/y。")
+
         # 塔吊间距与覆盖检查
-        cranes = [m for m in machines if m.get("type") == "tower_crane"]
+        cranes = [m for m in machines if m.get("type") == "tower_crane" and "x" in m and "y" in m]
         for i in range(len(cranes)):
             for j in range(i + 1, len(cranes)):
                 c1, c2 = cranes[i], cranes[j]
-                dist = math.hypot(float(c1["x"]) - float(c2["x"]), float(c1["y"]) - float(c2["y"]))
+                try:
+                    dist = math.hypot(float(c1["x"]) - float(c2["x"]), float(c1["y"]) - float(c2["y"]))
+                except Exception:
+                    continue
                 r1 = float(c1.get("radius_m", 50))
                 r2 = float(c2.get("radius_m", 50))
                 if dist < r1 + r2:
@@ -105,22 +152,61 @@ def validate_and_analyze(model: dict) -> dict:
                         )
 
         zone_area = 0.0
-        for z in zones:
-            area = float(z.get("area_m2") or (float(z.get("w", 0)) * float(z.get("h", 0))))
+        stage_zone_agg: dict[str, dict] = {}
+        for zidx, z in enumerate(zones, 1):
+            try:
+                if z.get("area_m2") is not None:
+                    area = float(z["area_m2"])
+                else:
+                    area = float(z["w"]) * float(z["h"])
+                float(z.get("x", 0))
+                float(z.get("y", 0))
+            except Exception:
+                errors.append(f"阶段「{sname}」临建 zones[{zidx}] 缺少有效尺寸或坐标。")
+                continue
+            if area < 0:
+                errors.append(f"阶段「{sname}」临建 zones[{zidx}] 占地面积不能为负。")
+                continue
             zone_area += area
-            zkey = f"{z.get('category', '生产区')}::{z.get('label', '临建')}"
+            cat = str(z.get("category") or "生产区")
+            lbl = str(z.get("label") or "临建")
+            zkey = f"{cat}::{lbl}"
+            if zkey not in stage_zone_agg:
+                stage_zone_agg[zkey] = {
+                    "label": lbl,
+                    "category": cat,
+                    "area_m2": area,
+                    "count": 1,
+                    "note": str(z.get("note") or ""),
+                }
+            else:
+                stage_zone_agg[zkey]["area_m2"] += area
+                stage_zone_agg[zkey]["count"] += 1
+                if z.get("note") and z["note"] not in stage_zone_agg[zkey]["note"]:
+                    stage_zone_agg[zkey]["note"] = (
+                        f"{stage_zone_agg[zkey]['note']}；{z['note']}".strip("；")
+                    )
+
+        for zkey, item in stage_zone_agg.items():
+            rounded_area = round(item["area_m2"], 1)
+            note = item["note"]
+            if item["count"] > 1:
+                cnt_tag = f"同阶段共{item['count']}处合计"
+                note = f"{note}（{cnt_tag}）" if note else cnt_tag
             if zkey not in all_zones_union:
                 all_zones_union[zkey] = {
-                    "label": z.get("label", "临建"),
-                    "category": z.get("category", "生产区"),
-                    "area_m2": round(area, 1),
+                    "label": item["label"],
+                    "category": item["category"],
+                    "area_m2": rounded_area,
                     "stages": [sname],
-                    "note": z.get("note", ""),
+                    "note": note,
                 }
             else:
                 if sname not in all_zones_union[zkey]["stages"]:
                     all_zones_union[zkey]["stages"].append(sname)
-                all_zones_union[zkey]["area_m2"] = max(all_zones_union[zkey]["area_m2"], round(area, 1))
+                all_zones_union[zkey]["area_m2"] = max(all_zones_union[zkey]["area_m2"], rounded_area)
+                if note and not all_zones_union[zkey]["note"]:
+                    all_zones_union[zkey]["note"] = note
 
         for m in machines:
             all_machines.append({
@@ -146,8 +232,12 @@ def validate_and_analyze(model: dict) -> dict:
 
     # 检查是否包含基础环保安全设施（加分项提醒）
     all_zone_labels = " ".join(v["label"] for v in all_zones_union.values())
-    if "洗车" not in all_zone_labels and not any(g.get("has_wash_bay") for g in gates):
+    has_wash_bay = ("洗车" in all_zone_labels) or any(bool(g.get("has_wash_bay")) for g in gates)
+    if not has_wash_bay:
         warnings.append("建议在大门出入口配置洗车池与三级沉淀池，提升绿色文明施工评分。")
+
+    zone_categories = sorted({v["category"] for v in all_zones_union.values()})
+    three_zone_separated = {"办公区", "生活区", "生产区"}.issubset(set(zone_categories))
 
     zone_table = sorted(all_zones_union.values(), key=lambda x: (x["category"], -x["area_m2"]))
     total_temp_area = round(sum(z["area_m2"] for z in zone_table), 1)
@@ -164,8 +254,11 @@ def validate_and_analyze(model: dict) -> dict:
         },
         "base_image": model.get("base_image") or "",
         "gates_count": len(gates),
+        "has_wash_bay": has_wash_bay,
         "min_road_width_m": min_road_w,
         "buildings_count": len(buildings),
+        "zone_categories": zone_categories,
+        "three_zone_separated": three_zone_separated,
         "stage_summaries": stage_summaries,
         "zone_table": zone_table,
         "total_temp_area_m2": total_temp_area,
@@ -193,7 +286,12 @@ def render_markdown_tables(validated: dict) -> str:
         lines.append(
             f"| {i} | {z['category']} | {z['label']} | {z['area_m2']:.1f} | {'、'.join(z['stages'])} | {z['note'] or '—'} |"
         )
-    lines.append(f"| — | **合计** | **临时设施用地总计** | **{validated['total_temp_area_m2']:.1f}** | — | 满足三区分离要求 |")
+    zone_note = (
+        "办公区、生活区、生产加工区三区分离"
+        if validated.get("three_zone_separated")
+        else f"已配置分区：{'、'.join(validated.get('zone_categories') or ['临时设施'])}"
+    )
+    lines.append(f"| — | **合计** | **临时设施用地总计** | **{validated['total_temp_area_m2']:.1f}** | — | {zone_note} |")
 
     lines += [
         "",
@@ -214,13 +312,19 @@ def render_datacard_snippet(validated: dict) -> str:
     stage_str = "、".join(f"{s['name']}（机械{s['machine_count']}台套，临建{s['temp_area_m2']:.0f}m²）" for s in validated["stage_summaries"])
     cranes = [m for m in validated["machines_table"] if m["type"] == "tower_crane"]
     crane_str = "；".join(f"{c['label']}（{c['spec'] or '塔吊'}，R={c['radius_m']}m）" for c in cranes) or "无固定塔吊（以汽车吊/场内机械为主）"
+    wash_str = "（配洗车池与三级沉淀池）" if validated.get("has_wash_bay") else "（未单独标示洗车池，建议在主要出入口配套设置）"
+    zone_str = (
+        "办公区、生活区、生产加工区三区分离"
+        if validated.get("three_zone_separated")
+        else f"包含{'、'.join(validated.get('zone_categories') or ['临时设施'])}"
+    )
     lines = [
         "## 施工总平面布置锁死口径（回填《项目数据卡.md》）",
         "",
-        f"- **场区规模与出入口**：红线约 `{validated['site']['width_m']:.0f}m × {validated['site']['height_m']:.0f}m`，设 `{validated['gates_count']}` 处大门（配洗车池与三级沉淀池），场内环道最小宽 `{validated['min_road_width_m']:.1f}m`。",
+        f"- **场区规模与出入口**：红线约 `{validated['site']['width_m']:.0f}m × {validated['site']['height_m']:.0f}m`，设 `{validated['gates_count']}` 处大门{wash_str}，场内通道最小宽 `{validated['min_road_width_m']:.1f}m`。",
         f"- **阶段划分**：{stage_str}。",
         f"- **大型垂直运输机械**：{crane_str}。",
-        f"- **临时设施总用地**：约 `{validated['total_temp_area_m2']:.1f}m²`（办公区、生活区、生产加工区严格三区分离）。",
+        f"- **临时设施总用地**：约 `{validated['total_temp_area_m2']:.1f}m²`（{zone_str}）。",
     ]
     return "\n".join(lines) + "\n"
 
@@ -255,7 +359,12 @@ def export_excel(validated: dict, out_xlsx: Path) -> bool:
         for c in range(1, 7):
             ws.cell(row=ws.max_row, column=c).font = Font(name="宋体", size=10)
             ws.cell(row=ws.max_row, column=c).alignment = Alignment(horizontal="center" if c in (1, 2, 4) else "left", vertical="center")
-    ws.append(["", "合计", "临时设施用地总计", validated["total_temp_area_m2"], "—", "满足三区分离要求"])
+    zone_note = (
+        "办公区、生活区、生产加工区三区分离"
+        if validated.get("three_zone_separated")
+        else f"已配置分区：{'、'.join(validated.get('zone_categories') or ['临时设施'])}"
+    )
+    ws.append(["", "合计", "临时设施用地总计", validated["total_temp_area_m2"], "—", zone_note])
     for c in range(1, 7):
         ws.cell(row=ws.max_row, column=c).font = Font(name="宋体", size=10, bold=True)
 
@@ -275,7 +384,7 @@ def main() -> int:
     ap.add_argument("--strict", action="store_true", help="存在错误时返回非 0 退出码")
     args = ap.parse_args()
 
-    model = json.loads(Path(args.model).read_text(encoding="utf-8"))
+    model = json.loads(Path(args.model).read_text(encoding="utf-8-sig"))
     validated = validate_and_analyze(model)
 
     out_dir = Path(args.out_dir)
