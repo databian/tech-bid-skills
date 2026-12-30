@@ -64,9 +64,9 @@
   3. 排版审计：`python scripts/audit_bid_docx.py "<项目目录>/07_output/<项目名>-技术标.docx" [--dark-bid --expect-spaces-zero] [--word-com] -o "<项目目录>/06_review/排版校验报告.md"`
 - **下游交付物**：`07_output/<项目名>-技术标.docx` 及 `06_review/排版校验报告.md`（核查多余空行、分页合规、暗标禁令及超 1/3 空白页预警）。
 
-### 3. `tech-bid-commitment` → `tech-bid-format`
+### 3. `tech-bid-commitment` → `tech-bid-format`（与技术标终稿并列交付，不进入 `tech-bid-review`）
 - **适用场景**：评标办法前附表要求提交独立承诺文件（如《履职尽责承诺》《服务承诺》《优惠承诺》等）。
-- **输入与产出**：源文件按两位数前缀落盘至 `05_commitments/*.md`（与技术暗标 `05_chapters/` 严格隔离），经 `tech-bid-commitment/scripts/audit_commitment.py` 机审零报错后，调用 `tech-bid-format/scripts/build_bid_docx.py --input-md ... --mode template --no-pagebreak-h1` 输出独立 `.docx` 至 `07_output/<项目名>-<承诺名>.docx`。
+- **输入与产出**：源文件按两位数前缀落盘至 `05_commitments/*.md`（与技术暗标 `05_chapters/` 严格隔离），经 `tech-bid-commitment/scripts/audit_commitment.py` 专项机审零报错后，调用 `tech-bid-format/scripts/build_bid_docx.py --input-md ... --mode template --no-pagebreak-h1` 输出独立 `.docx` 至 `07_output/<项目名>-<承诺名>.docx`，**直接作为独立终稿与技术标并列交付（无需走 `tech-bid-review` 技术标终审）**。
 
 ### 4. `tech-bid-format` → `tech-bid-review`（终稿双检闭环）
 - **分工边界**：

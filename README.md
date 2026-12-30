@@ -20,17 +20,18 @@
 
 ```mermaid
 flowchart LR
-    A[招标文件 / 清单 / 图纸 / 资信标] --> B[tech-bid-outline<br/>大纲 + 项目数据卡 + 页数预设确认]
-    B -->|人工确认框架| S[tech-bid-schedule<br/>横道图 + 双代号时标网络图 + 计划表]
-    B -->|人工确认框架| L[tech-bid-layout<br/>三阶段平面图 + 彩平图 + 临建表]
-    S -->|里程碑/跨季回填数据卡| C[tech-bid-flow<br/>分章成稿 + PDCA审改]
+    A["招标文件 / 清单 / 图纸 / 资信标"] --> B["tech-bid-outline<br/>大纲 + 项目数据卡 + 页数预设确认"]
+    B -->|人工确认框架| S["tech-bid-schedule<br/>横道图 + 双代号时标网络图 + 计划表"]
+    B -->|人工确认框架| L["tech-bid-layout<br/>三阶段平面图 + 彩平图 + 临建表"]
+    S -->|里程碑/跨季回填数据卡| C["tech-bid-flow<br/>分章成稿 + PDCA审改"]
     L -->|临建/机械参数回填数据卡| C
-    C --> D[tech-bid-format<br/>模板/暗标 Word 合成与物理审计]
-    A --> E[tech-bid-commitment<br/>履职尽责/服务等独立承诺]
-    E --> D
-    D --> F[tech-bid-review<br/>C1-C7定稿内容终审 + 图表率]
+    C --> D["tech-bid-format<br/>模板/暗标 Word 合成与物理审计"]
+    D --> F["tech-bid-review<br/>技术标 C1-C7 终审 + 图表率"]
     A --> F
-    F -->|致命/重大清零| G[终稿交付]
+    F -->|致命/重大清零| G1["技术标终稿交付"]
+
+    A --> E["tech-bid-commitment<br/>履职尽责/服务等独立承诺 + 专项机审"]
+    E -->|调用 tech-bid-format 模板成稿| G2["独立承诺文件交付（并列终稿）"]
 ```
 
 ---
