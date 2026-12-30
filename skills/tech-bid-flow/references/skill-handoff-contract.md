@@ -1,6 +1,6 @@
-# 3-Skill 协同接力棒契约（outline ↔ flow ↔ format）
+# 5-Skill 协同接力棒契约（outline ↔ flow ↔ format ↔ commitment ↔ review）
 
-为保证 `tech-bid-outline`（列框架）、`tech-bid-flow`（总控）、`tech-bid-format`（调格式）各自精简独立又能无缝衔接，三方共同遵守以下文件夹、文件名与文件格式契约。
+为保证 `tech-bid-outline`（列框架）、`tech-bid-flow`（总控）、`tech-bid-format`（调格式与物理暗标审计）、`tech-bid-commitment`（独立承诺）与 `tech-bid-review`（定稿内容终审）各自精简独立又能无缝衔接，五方共同遵守以下文件夹、文件名与文件格式契约。
 
 ---
 
@@ -25,10 +25,12 @@
 ├── 05_commitments/              # [commitment → format] 独立承诺文件 Markdown（明/暗标与正文隔离）
 │   ├── 01_<承诺一>.md
 │   └── 02_<承诺二>.md
-├── 06_review/                   # [flow / format] PDCA 审查与排版校验产物
+├── 06_review/                   # [flow / format / review] PDCA 审查、排版校验与定稿终审产物
 │   ├── PDCA机审报告.md
 │   ├── PDCA审改清单_v1.md
-│   └── 排版校验报告.md
+│   ├── 排版校验报告.md
+│   ├── 技术标定稿审核报告.md    # [review] C1-C7 终审报告（可另出 .html 传阅版）
+│   └── chart_rate.json          # [review] 图表率辅助统计
 └── 07_output/                   # [format] 最终可交付 Word (.docx)
     └── <项目名>-技术标.docx
 ```
@@ -57,3 +59,13 @@
 ### 3. `tech-bid-commitment` → `tech-bid-format`
 - **适用场景**：评标办法前附表要求提交独立承诺文件（如《履职尽责承诺》《服务承诺》《优惠承诺》等）。
 - **输入与产出**：源文件按两位数前缀落盘至 `05_commitments/*.md`（与技术暗标 `05_chapters/` 严格隔离），经 `tech-bid-commitment/scripts/audit_commitment.py` 机审零报错后，调用 `tech-bid-format/scripts/build_bid_docx.py --input-md ... --mode template --no-pagebreak-h1` 输出独立 `.docx` 至 `07_output/<项目名>-<承诺名>.docx`。
+
+### 4. `tech-bid-format` → `tech-bid-review`（终稿双检闭环）
+- **分工边界**：
+  - `tech-bid-format`（`audit_bid_docx.py`）：负责**物理排版与格式暗标**（零空格、零空行、`<w:tab/>`、字体字号行距页边距、1–7 级多级编号、超 1/3 空白页）。
+  - `tech-bid-review`（`extract_bid.py` + `calc_chart_rate.py` + `scan_bid.py` + `make_report.py`）：负责**定稿内容合规与跨文件一致性终审**（C1 采分点与标题结构、C2 45 项住建部禁限工艺与废止规范、C3 概况/工期单位/防拔高目标、C4 暗标身份词与 Word/WPS 元数据、C5 分包条款、C6 安全员与资信标人数一致性、C7 全文前后矛盾、图表率统计）。
+- **标准调用入口（`../tech-bid-review/SKILL.md`）**：
+  1. 文本抽取：`python scripts/extract_bid.py --out "<项目目录>/06_review/extracted.json" "<项目目录>/07_output/<项目名>-技术标.docx" "<招标文件>"`
+  2. 图表率统计：`python scripts/calc_chart_rate.py --file "<项目目录>/07_output/<项目名>-技术标.docx" --out "<项目目录>/06_review/chart_rate.json"`
+  3. 规则初筛：`python scripts/scan_bid.py --extracted "<项目目录>/06_review/extracted.json" --dark-bid --out "<项目目录>/06_review/findings.json"`
+  4. 生成报告：`python scripts/make_report.py --findings "<项目目录>/06_review/findings.json" --chart-rate "<项目目录>/06_review/chart_rate.json" --out "<项目目录>/06_review/技术标定稿审核报告.md" --project "<项目名>" --dark-bid`

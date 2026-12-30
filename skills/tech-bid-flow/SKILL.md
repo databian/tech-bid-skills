@@ -1,12 +1,12 @@
 ---
 name: tech-bid-flow
 description: >-
-  Use this skill when the user wants to run the end-to-end engineering technical bid (施工组织设计/技术标) workflow from tender inputs to final deliverable, resume an existing bid project from its checkpoint, integrate construction schedules and site layout plans into chapter drafting, or run PDCA review and revision loops. Coordinates tech-bid-outline (outlining) and tech-bid-format (Word formatting) with human confirmation gates.
+  Use this skill when the user wants to run the end-to-end engineering technical bid (施工组织设计/技术标) workflow from tender inputs to final deliverable, resume an existing bid project from its checkpoint, integrate construction schedules and site layout plans into chapter drafting, or run PDCA review and revision loops. Coordinates tech-bid-outline (outlining), tech-bid-format (Word formatting), tech-bid-commitment (commitments), and tech-bid-review (final content & cross-file audit) with human confirmation gates.
 ---
 
 # 技术标全流程总控（tech-bid-flow）
 
-按工程技术标标准人机分工流程图推进整本标书编制，统筹 `tech-bid-outline`（列框架）与 `tech-bid-format`（调格式），确保全程口径统一、上下文不跑偏、PDCA 闭环可控。
+按工程技术标标准人机分工流程图推进整本标书编制，统筹 `tech-bid-outline`（列框架）、`tech-bid-format`（调格式）、`tech-bid-commitment`（独立承诺）与 `tech-bid-review`（定稿终审），确保全程口径统一、上下文不跑偏、PDCA 闭环可控。
 
 ## 核心原则
 
@@ -56,9 +56,10 @@ description: >-
     再切换“挑剔评委视角”逐条对照评分表核查，形成分级问题清单 `06_review/PDCA审改清单_vN.md`（P0 红线 / P1 扣分项 / P2 润色项）。
   - **Check（【闸门三】）**：将分级问题清单提交用户勾选或补充修改意见。
   - **Act**：仅定点修改用户确认章节对应的 `05_chapters/*.md` → 重跑 `check` 确认 P0 清零 → 调用 `tech-bid-format`（`build_bid_docx.py` 与 `audit_bid_docx.py`）重新合成 `.docx` 并核查 `06_review/排版校验报告.md` 中的分页、空行与超 1/3 空白页预警 → 同步更新 `README.md` 变更日志。
+  - **终稿交付前独立终审门禁（第 5 环：`tech-bid-review`）**：定稿前读取并调用 `../tech-bid-review/SKILL.md`，对照招标文件、资信标、清单、图纸对 `07_output/<项目名>-技术标.docx` 执行 C1–C7 内容合规终审（采分点覆盖、45 项住建部禁限工艺、废止规范、工期单位与防拔高、暗标身份与 WPS 元数据、分包、安全员人数一致性、全文前后矛盾）及图表率统计，产出 `06_review/技术标定稿审核报告.md`（或 `.html`），与 `tech-bid-format` 的物理排版审计形成双检闭环，确认“致命/重大”项全部销项后方可交付。
 
 ## 参考资料与工具
 - 分章成稿内容与口径规范：[chapter-writing-standards.md](./references/chapter-writing-standards.md)
 - PDCA 审改循环与完稿评审手册：[pdca-review-guide.md](./references/pdca-review-guide.md)
-- 三 Skill 协同接力契约：[skill-handoff-contract.md](./references/skill-handoff-contract.md)
+- 五 Skill 协同接力契约：[skill-handoff-contract.md](./references/skill-handoff-contract.md)
 - 工作台初始化、断点盘点与机审工具：[bid_flow_helper.py](./scripts/bid_flow_helper.py)
