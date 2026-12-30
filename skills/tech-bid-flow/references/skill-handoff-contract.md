@@ -1,6 +1,6 @@
-# 5-Skill 协同接力棒契约（outline ↔ flow ↔ format ↔ commitment ↔ review）
+# 7-Skill 协同接力棒契约（outline ↔ schedule/layout ↔ flow ↔ commitment ↔ format ↔ review）
 
-为保证 `tech-bid-outline`（列框架）、`tech-bid-flow`（总控）、`tech-bid-format`（调格式与物理暗标审计）、`tech-bid-commitment`（独立承诺）与 `tech-bid-review`（定稿内容终审）各自精简独立又能无缝衔接，五方共同遵守以下文件夹、文件名与文件格式契约。
+为保证 `tech-bid-outline`（列框架）、`tech-bid-schedule`（进度计划）、`tech-bid-layout`（平面布置）、`tech-bid-flow`（总控）、`tech-bid-commitment`（独立承诺）、`tech-bid-format`（调格式与物理暗标审计）与 `tech-bid-review`（定稿内容终审）各自精简独立又能无缝衔接，七方共同遵守以下文件夹、文件名与文件格式契约。
 
 ---
 
@@ -17,7 +17,12 @@
 │   ├── 技术标框架大纲.md        # 纯净标题树（无手打序号）+ > 引用说明块
 │   ├── 技术标框架大纲.docx      # 套用模板原生样式的框架 Word 版
 │   └── 框架自查报告.md
-├── 04_plans/                    # [人 → flow] 人工做好的进度计划（图/表）与施工总平面布置图
+├── 04_plans/                    # [schedule / layout / 人 → flow] 进度计划与施工总平面布置产物
+│   ├── 施工进度计划横道图（明标彩色/暗标黑白）.png
+│   ├── 双代号时标网络计划图（明标彩色/暗标黑白）.png
+│   ├── 进度计划表.md / .xlsx & 项目数据卡_进度回填片段.md
+│   ├── 基础/主体/装饰阶段施工总平面布置图（明标彩色/暗标黑白/彩平图）.png
+│   └── 临时用地面积表.md / .xlsx & 项目数据卡_平布回填片段.md
 ├── 05_chapters/                 # [flow → format] 分章定稿 Markdown（按两位数前缀排序）
 │   ├── 01_<第一章名>.md
 │   ├── 02_<第二章名>.md
@@ -39,9 +44,12 @@
 
 ## 二、阶段间接力契约
 
-### 1. `tech-bid-outline` → `tech-bid-flow`
-- **交付条件**：通过【闸门一：人工确认框架】，且 `README.md` 已同步。
-- **下游必读文件**：`02_extracted/项目数据卡.md`、`03_outline/技术标框架大纲.md`。
+### 1. `tech-bid-outline` → `tech-bid-schedule` / `tech-bid-layout` → `tech-bid-flow`
+- **交付条件**：通过【闸门一：人工确认框架】，且目标总页数（招标无要求时默认暗标 `700` 页 / 明标 `2000` 页）与 `README.md` 已确认锁版。
+- **阶段 2 计划与总平接力**：
+  - `tech-bid-schedule`（`../tech-bid-schedule/SKILL.md`）：输出 `04_plans/` 下的横道图 PNG、双代号时标网络计划图 PNG、进度计划表及 `项目数据卡_进度回填片段.md`；
+  - `tech-bid-layout`（`../tech-bid-layout/SKILL.md`）：先查底图再输出 `04_plans/` 下的三阶段平面布置图 PNG（暗标纯黑白 / 明标彩色 + 用户选定模型渲染的彩平图）、临时用地面积表及 `项目数据卡_平布回填片段.md`；
+  - 将两份回填片段锁死进 `02_extracted/项目数据卡.md` 后，进入 `tech-bid-flow` 阶段 3 分章成稿。
 
 ### 2. `tech-bid-flow` → `tech-bid-format`
 - **输入格式约定（`05_chapters/*.md`）**：

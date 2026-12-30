@@ -1,12 +1,14 @@
 {
   "name": "tech-bid-skills",
-  "version": "1.1.0",
-  "description": "工程类技术标（施工组织设计/EPC技术方案/独立承诺文件）全流程编制、暗标排版、定稿终审与合规审计五件套技能包。",
+  "version": "1.2.0",
+  "description": "工程类技术标（施工组织设计/EPC技术方案/进度计划/施工总平面布置/独立承诺文件）全流程编制、暗标排版、定稿终审与合规审计七件套技能包。",
   "author": "databian",
   "license": "MIT",
   "suggestedPrompts": [
     "请用 tech-bid-outline 解析我的招标文件，生成技术标大纲（Word版）和项目数据卡",
-    "请用 tech-bid-flow 启动一个新工程项目的技术标全流程编制",
+    "请用 tech-bid-schedule 按招标总工期与开标日期推算开工日，输出施工进度横道图、双代号时标网络计划图和进度计划表",
+    "请用 tech-bid-layout 绘制基础/主体/装饰三阶段施工总平面布置图（暗标黑白或明标彩图+彩平图）和临时用地面积表",
+    "请用 tech-bid-flow 启动一个新工程项目的技术标全流程编制（先确认明/暗标与目标页数预设）",
     "请用 tech-bid-format 把我的技术标 Markdown 按严苛暗标规则合成 Word 并做零空格/零空行审计",
     "请用 tech-bid-commitment 按招标文件评标办法前附表编制最低风险的《履职尽责承诺》和《服务承诺》",
     "请用 tech-bid-review 对我的技术标终稿与招标文件、资信标执行 C1–C7 全项定稿审核并统计图表率"

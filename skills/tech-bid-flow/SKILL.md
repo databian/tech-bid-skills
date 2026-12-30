@@ -1,12 +1,12 @@
 ---
 name: tech-bid-flow
 description: >-
-  Use this skill when the user wants to run the end-to-end engineering technical bid (施工组织设计/技术标) workflow from tender inputs to final deliverable, resume an existing bid project from its checkpoint, integrate construction schedules and site layout plans into chapter drafting, or run PDCA review and revision loops. Coordinates tech-bid-outline (outlining), tech-bid-format (Word formatting), tech-bid-commitment (commitments), and tech-bid-review (final content & cross-file audit) with human confirmation gates.
+  Use this skill when the user wants to run the end-to-end engineering technical bid (施工组织设计/技术标) workflow from tender inputs to final deliverable, resume an existing bid project from its checkpoint, integrate construction schedules and site layout plans into chapter drafting, or run PDCA review and revision loops. Coordinates tech-bid-outline (outlining), tech-bid-schedule (CPM schedule & Gantt/AOA network), tech-bid-layout (3-stage site layout & colored site plan), tech-bid-format (Word formatting), tech-bid-commitment (commitments), and tech-bid-review (final content & cross-file audit) with human confirmation gates.
 ---
 
 # 技术标全流程总控（tech-bid-flow）
 
-按工程技术标标准人机分工流程图推进整本标书编制，统筹 `tech-bid-outline`（列框架）、`tech-bid-format`（调格式）、`tech-bid-commitment`（独立承诺）与 `tech-bid-review`（定稿终审），确保全程口径统一、上下文不跑偏、PDCA 闭环可控。
+按工程技术标标准人机分工流程图推进整本标书编制，统筹 `tech-bid-outline`（列框架）、`tech-bid-schedule`（进度计划）、`tech-bid-layout`（平面布置）、`tech-bid-format`（调格式与物理审计）、`tech-bid-commitment`（独立承诺）与 `tech-bid-review`（定稿终审）全套七件套技能，确保全程口径统一、上下文不跑偏、PDCA 闭环可控。
 
 ## 核心原则
 
@@ -17,13 +17,16 @@ description: >-
    - **闸门三（PDCA 审改确认）**：每轮 PDCA 先出分级问题清单，由用户确认修改范围后定点改稿并重跑机审与 Word 合成。
 3. **上下文轻量化**：正文分章落盘至 `05_chapters/<两位序号>_<章名>.md`；每完成一个阶段或每批写完 2–3 章，立即更新项目根目录 `README.md` 并提醒用户使用 `/compact` 清理上下文。
 4. **目标严守原文、创优只写争创（商务红线）**：质量、安全、工期、环保、文明施工等一切履约目标**严格按招标文件原文口径编写，严禁私自拔高任何目标**；凡招标文件未作强制要求的创建类目标（如优质工程、标准化工地、示范工地等），一律写为**“争创”**，严禁写“确保达到 / 全面达到 / 保证获得”。
+5. **目标页数预设与开工主动确认（必问项）**：每次开始编制技术标前，**必须主动向用户确认目标总页数**：
+   - 若招标文件对页数有明确上限或下限规定，严格遵循招标文件硬指标；
+   - **若招标文件对页数无明确要求，默认推荐预设为：暗标按 `700` 页控制、明标按 `2000` 页控制**（用户可按项目实际微调）；确认后锁定写入《项目数据卡.md》与 `README.md`，并在阶段 3 按各章评分权重拆解每章目标页数与字数配额。
 
 ## 四阶段总控流程
 
 ### 阶段 0：建档或断点恢复
-- **新项目启动**：运行初始化脚本生成 7 个标准子目录（`01_inputs`～`07_output`）与初版 `README.md`：
+- **新项目启动**：先向用户确认明标/暗标及**目标总页数预设**（招标无要求时默认暗标 `700` 页、明标 `2000` 页），运行初始化脚本生成 7 个标准子目录（`01_inputs`～`07_output`）与初版 `README.md`：
   ```powershell
-  python scripts/bid_flow_helper.py init "<项目工作目录>" --name "<项目名称>"
+  python scripts/bid_flow_helper.py init "<项目工作目录>" --name "<项目名称>" --bid-mode <dark|open> [--target-pages <页数>]
   ```
   引导用户将招标文件、清单、图纸、答疑放入 `01_inputs/`，并记录本次个性化微调要求。
 - **既有项目续作**：运行 `status` 命令并读取 `README.md`，定位当前所处阶段与未完成事项。
@@ -33,9 +36,11 @@ description: >-
 - 产出落盘：`02_extracted/项目数据卡.md`、`03_outline/技术标框架大纲.md`、`03_outline/技术标框架大纲.docx`、`03_outline/框架自查报告.md`。
 - 同步更新 `README.md`，在**【闸门一】**暂停等待用户批注或确认锁版；用户锁版后提示执行 `/compact`。
 
-### 阶段 2：接入人工进度计划与施工总平面布置
-- 接收用户放入 `04_plans/` 的进度计划（横道图/网络图/Excel/节点说明）及施工总平面布置图与说明。
-- 提取总工期、关键线路、阶段里程碑、劳动力/机械高峰值、临建三区与场地道路布置口径，**回填并锁死进 `02_extracted/项目数据卡.md`**（同步更新 `README.md`）。
+### 阶段 2：编制（或接入）进度计划与施工总平面布置
+- **进度计划（`tech-bid-schedule`）**：若用户未直接提供成品计划，读取并调用 `../tech-bid-schedule/SKILL.md`，产出 `04_plans/` 下的横道图 PNG、双代号时标网络计划图 PNG（暗标纯黑白/明标彩色）、`进度计划表.md/.xlsx` 及 `项目数据卡_进度回填片段.md`；
+- **平面布置（`tech-bid-layout`）**：若用户未直接提供成品总平图，读取并调用 `../tech-bid-layout/SKILL.md`，先核查招标/图纸是否提供底图，再产出 `04_plans/` 下的三阶段平面布置图 PNG（暗标纯黑白/明标彩色+由用户选定模型渲染的彩平图）、`临时用地面积表.md/.xlsx` 及 `项目数据卡_平布回填片段.md`；
+- 若用户已自行做好计划/平布放入 `04_plans/`，直接提取其总工期、关键线路、阶段里程碑、劳动力/机械高峰值、临建三区与场地道路布置口径；
+- 以上口径全部**回填并锁死进 `02_extracted/项目数据卡.md`**（同步更新 `README.md`）。
 
 ### 阶段 3：结合资料库分章成稿 + 合成初稿 Word
 - 严格遵照 [chapter-writing-standards.md](./references/chapter-writing-standards.md) 分章撰写，每章独立写入 `05_chapters/<两位序号>_<章名>.md`：
@@ -61,5 +66,5 @@ description: >-
 ## 参考资料与工具
 - 分章成稿内容与口径规范：[chapter-writing-standards.md](./references/chapter-writing-standards.md)
 - PDCA 审改循环与完稿评审手册：[pdca-review-guide.md](./references/pdca-review-guide.md)
-- 五 Skill 协同接力契约：[skill-handoff-contract.md](./references/skill-handoff-contract.md)
+- 七 Skill 协同接力契约：[skill-handoff-contract.md](./references/skill-handoff-contract.md)
 - 工作台初始化、断点盘点与机审工具：[bid_flow_helper.py](./scripts/bid_flow_helper.py)

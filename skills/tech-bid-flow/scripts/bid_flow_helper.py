@@ -89,7 +89,11 @@ def list_files_non_hidden(folder):
     return result
 
 
-def cmd_init(project_dir, name, bid_date):
+DEFAULT_PAGES_DARK = 700
+DEFAULT_PAGES_OPEN = 2000
+
+
+def cmd_init(project_dir, name, bid_date, bid_mode="", target_pages=None):
     abs_dir = os.path.abspath(project_dir)
     os.makedirs(abs_dir, exist_ok=True)
     created_dirs = []
@@ -98,6 +102,17 @@ def cmd_init(project_dir, name, bid_date):
         if not os.path.exists(p):
             os.makedirs(p, exist_ok=True)
             created_dirs.append(sub)
+
+    if target_pages is not None and target_pages > 0:
+        pages_note = f"{target_pages} 页（已指定目标页数）"
+    elif bid_mode == "dark":
+        pages_note = f"{DEFAULT_PAGES_DARK} 页（暗标默认预设；如招标文件有要求则以招标为准，开工前经用户确认）"
+    elif bid_mode == "open":
+        pages_note = f"{DEFAULT_PAGES_OPEN} 页（明标默认预设；如招标文件有要求则以招标为准，开工前经用户确认）"
+    else:
+        pages_note = f"[开工前须主动向用户确认；招标文件无要求时默认预设：暗标 {DEFAULT_PAGES_DARK} 页 / 明标 {DEFAULT_PAGES_OPEN} 页]"
+
+    mode_label = "暗标" if bid_mode == "dark" else ("明标" if bid_mode == "open" else "待确认（明标/暗标）")
 
     readme_path = os.path.join(abs_dir, "README.md")
     today = date.today().isoformat()
@@ -110,15 +125,17 @@ def cmd_init(project_dir, name, bid_date):
 
 - **项目根目录**：`{abs_dir}\\`
 - **创建时间**：{today}
-- **最后更新**：{today}（已初始化 7 个标准工作目录，待放入招标文件并启动阶段 1 框架编制）
+- **最后更新**：{today}（已初始化 7 个标准工作目录，待确认目标页数并启动阶段 1 框架编制）
+- **明/暗标与目标页数**：{mode_label} ｜ {pages_note}
 {bid_line}
 ---
 
 ## 一、任务目标与核心要求
 
-1. **核心目标**：依托 3-Skill 协同流程（列框架 `tech-bid-outline` → 全流程总控 `tech-bid-flow` → 格式排版 `tech-bid-format`），高效率完成本项目技术标编制与 PDCA 终稿交付。
-2. **硬性规格与约束**：`[待提取招标文件后锁入《项目数据卡.md》]`
-3. **验收标准**：一级标题与评分因素一字不差、二级标题拆句原话照搬、全文数据与《项目数据卡.md》零冲突、通过机审与格式红线校验。
+1. **核心目标**：依托 7-Skill 协同流程（`tech-bid-outline` → `tech-bid-schedule` / `tech-bid-layout` → `tech-bid-flow` → `tech-bid-commitment` → `tech-bid-format` → `tech-bid-review`），高效率完成本项目技术标编制与双检终稿交付。
+2. **目标页数控制**：{pages_note}
+3. **硬性规格与约束**：`[待提取招标文件后锁入《项目数据卡.md》]`
+4. **验收标准**：一级标题与评分因素一字不差、二级标题拆句原话照搬、全文数据与《项目数据卡.md》零冲突、通过物理排版与 C1–C7 终审双检。
 
 ---
 
@@ -127,15 +144,16 @@ def cmd_init(project_dir, name, bid_date):
 - `01_inputs/`：招标文件、清单、图纸、答疑（待放入）
 - `02_extracted/`：`招标关键信息摘录.md`、`项目数据卡.md`
 - `03_outline/`：`技术标框架大纲.md`、`技术标框架大纲.docx`、`框架自查报告.md`
-- `04_plans/`：施工进度计划、施工总平面布置图及说明（阶段 2 放入）
+- `04_plans/`：施工进度计划（横道图/双代号时标网络图/计划表）与三阶段施工总平面布置图（阶段 2 产出或放入）
 - `05_chapters/`：分章定稿 Markdown（`01_*.md`、`02_*.md`……）
-- `06_review/`：PDCA 机审报告与分级审改清单
+- `06_review/`：PDCA 机审报告、排版校验报告与 C1–C7 定稿审核报告
 - `07_output/`：最终可交付 Word（`.docx`）
 
 ---
 
 ## 三、已确认需求与设计约定
 
+- [ ] **目标总页数确认**：{pages_note}
 - [ ] **本项目个性化微调**：`[无微调则沿用默认基线：特点 4–6 条 / 重点 6–8 条 / 难点 2–4 条 / 正文仅附表用表]`
 - [ ] **【闸门一】技术标框架大纲人工确认锁版**
 
@@ -145,17 +163,17 @@ def cmd_init(project_dir, name, bid_date):
 
 | 阶段 | 步骤内容 | 主要产出 | 状态 | 更新时间 |
 | :--- | :--- | :--- | :--- | :--- |
-| 0. 建档与输入资料 | 初始化目录并放入招标文件、清单、图纸 | `01_inputs/*`、`README.md` | 🔄 进行中 | {today} |
+| 0. 建档与输入资料 | 初始化目录、确认页数预设并放入输入资料 | `01_inputs/*`、`README.md` | 🔄 进行中 | {today} |
 | 1. 生成与自查框架 | 调用 `tech-bid-outline` 出数据卡与框架 | `项目数据卡.md`、大纲 `.md/.docx` | ⏳ 待办 | - |
-| 2. 接入计划与总平 | 填入进度计划与施工总平面图并更新数据卡 | `04_plans/*`、更新数据卡 | ⏳ 待办 | - |
+| 2. 进度计划与总平布置 | 调用 `tech-bid-schedule` 与 `tech-bid-layout` 生成图/表并回填数据卡 | `04_plans/*`、更新数据卡 | ⏳ 待办 | - |
 | 3. 分章成稿与初稿合成 | 结合资料库分章写稿并套用模板输出初稿 | `05_chapters/*`、`07_output/*.docx` | ⏳ 待办 | - |
-| 4. PDCA 审改与定稿 | 机审+专家打分+定点修改+版面终审 | `PDCA机审报告.md`、定稿 `.docx` | ⏳ 待办 | - |
+| 4. PDCA 审改与双检定稿 | 机审+排版校验+`tech-bid-review` C1–C7 终审 | `排版校验报告.md`、定稿审核报告、定稿 `.docx` | ⏳ 待办 | - |
 
 ---
 
 ## 五、注意事项与红线约束
 
-1. 动笔写正文前必须先锁死《项目数据卡.md》，严禁中途更换口径；
+1. 开工前必须与用户确认目标总页数（招标无要求时默认暗标 700 页、明标 2000 页）；动笔写正文前先锁死《项目数据卡.md》，严禁中途更换口径；
 2. 每次完成阶段或批改后立即更新本 `README.md` 并建议运行 `/compact` 清理上下文。
 
 ---
@@ -169,6 +187,7 @@ def cmd_init(project_dir, name, bid_date):
         readme_status = f"已创建：{readme_path}"
 
     print(f"项目目录：{abs_dir}")
+    print(f"页数预设：{pages_note}")
     print(f"目录检查：新建 {len(created_dirs)} 个目录（{', '.join(created_dirs) if created_dirs else '全部已存在'}）")
     print(f"总控文档：{readme_status}")
 
@@ -238,7 +257,7 @@ def cmd_status(project_dir):
     print(f"- **建议下一步**：{next_step}")
 
 
-def cmd_check(project_dir, dark_bid=False, forbidden_words="", allow_extra_tables=False, output_path=None):
+def cmd_check(project_dir, dark_bid=False, forbidden_words="", allow_extra_tables=False, output_path=None, target_pages=None):
     abs_dir = os.path.abspath(project_dir)
     if not os.path.isdir(abs_dir):
         raise FileNotFoundError(f"项目目录不存在：{abs_dir}")
@@ -430,7 +449,15 @@ def cmd_check(project_dir, dark_bid=False, forbidden_words="", allow_extra_table
         pct = (cnt / total_chars * 100) if total_chars else 0.0
         est_pages = cnt / 700.0
         out_lines.append(f"| `{fn}` | {cnt} | {pct:.1f}% | {est_pages:.1f} |")
-    out_lines.append(f"| **合计** | **{total_chars}** | **100.0%** | **{total_chars / 700.0:.1f}** |")
+    est_total_pages = total_chars / 700.0
+    out_lines.append(f"| **合计** | **{total_chars}** | **100.0%** | **{est_total_pages:.1f}** |")
+    effective_target = target_pages if (target_pages and target_pages > 0) else (DEFAULT_PAGES_DARK if dark_bid else DEFAULT_PAGES_OPEN)
+    target_src = "指定目标" if (target_pages and target_pages > 0) else ("暗标默认预设" if dark_bid else "明标默认预设")
+    pct_done = (est_total_pages / effective_target * 100.0) if effective_target else 0.0
+    out_lines.append("")
+    out_lines.append(
+        f"- **目标页数达成进度（{target_src} {effective_target} 页）**：当前粗估 `{est_total_pages:.1f}` 页（达成率 `{pct_done:.1f}%`，差额 `{est_total_pages - effective_target:+.1f}` 页；精确页数请以 Word/WPS 打开最终 `.docx` 为准）。"
+    )
 
     report_text = "\n".join(out_lines) + "\n"
     target_out = output_path or os.path.join(abs_dir, "06_review", "PDCA机审报告.md")
@@ -457,6 +484,8 @@ def main():
     p_init.add_argument("project_dir", help="项目工作目录路径")
     p_init.add_argument("--name", default="", help="项目名称")
     p_init.add_argument("--bid-date", default="", help="开标日期（YYYY-MM-DD，可选）")
+    p_init.add_argument("--bid-mode", choices=["dark", "open", ""], default="", help="明/暗标类型（dark 默认 700 页，open 默认 2000 页）")
+    p_init.add_argument("--target-pages", type=int, default=None, help="自定义目标总页数（覆盖暗标700/明标2000默认预设）")
 
     p_st = sub.add_parser("status", help="盘点项目当前进度阶段与各目录产出")
     p_st.add_argument("project_dir", help="项目工作目录路径")
@@ -466,11 +495,12 @@ def main():
     p_chk.add_argument("--dark-bid", action="store_true", help="开启暗标严格敏感词检查")
     p_chk.add_argument("--forbidden-words", default="", help="附加禁用词，逗号分隔（如企业简称、人员名）")
     p_chk.add_argument("--allow-extra-tables", action="store_true", help="允许正文使用自定义表格")
+    p_chk.add_argument("--target-pages", type=int, default=None, help="目标总页数（默认暗标 700 页 / 明标 2000 页）")
     p_chk.add_argument("-o", "--output", default=None, help="自定义输出报告路径")
 
     args = parser.parse_args()
     if args.cmd == "init":
-        cmd_init(args.project_dir, args.name, args.bid_date)
+        cmd_init(args.project_dir, args.name, args.bid_date, bid_mode=args.bid_mode, target_pages=args.target_pages)
     elif args.cmd == "status":
         cmd_status(args.project_dir)
     elif args.cmd == "check":
@@ -480,6 +510,7 @@ def main():
             forbidden_words=args.forbidden_words,
             allow_extra_tables=args.allow_extra_tables,
             output_path=args.output,
+            target_pages=args.target_pages,
         )
 
 
